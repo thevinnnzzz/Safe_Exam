@@ -36,6 +36,12 @@ alter table public.student_exams
 comment on column public.student_exams.choice_order is
   'Frozen per-attempt choice order: {question_id: [choice_id, ...]} (possibly shuffled). Null = use the authored order.';
 
+-- Whether the stored choice_order snapshot was actually shuffled. Attempts
+-- written by the earlier revision could hold an unshuffled snapshot; this flag
+-- lets the sync rebuild them once instead of trusting them forever.
+alter table public.student_exams
+  add column if not exists choices_randomized boolean not null default false;
+
 -- ----------------------------------------------------------------------------
 -- Build a choice_order snapshot for an exam. p_randomize = false keeps the
 -- authored order.
@@ -91,6 +97,7 @@ declare
   v_order_set text[];
   v_order_changed boolean := false;
   v_choice_changed boolean := false;
+  v_choice_randomized boolean := false;
 begin
   select * into v_se from public.student_exams where id = p_student_exam_id;
   if v_se is null or v_se.status <> 'in_progress' then
@@ -130,8 +137,10 @@ begin
     -- only shuffle an order that has not been shuffled yet; a stored shuffled
     -- order stays frozen for the rest of the attempt
     if v_order = v_base then
-      select jsonb_agg(qid) into v_order
-      from (select unnest(v_qids) as qid order by random()) s;
+      -- ORDER BY must live inside the aggregate: a sort in a subquery is not
+      -- guaranteed to survive planning when the outer query aggregates it.
+      select jsonb_agg(qid order by random()) into v_order
+      from unnest(v_qids) as s(qid);
     end if;
   else
     v_order := v_base;
@@ -140,17 +149,27 @@ begin
   v_order_changed := v_order is distinct from v_se.question_order;
 
   if v_exam.randomize_choices then
-    v_choice := coalesce(v_se.choice_order, public.fn_build_choice_order(v_se.exam_id, true));
+    if v_se.choice_order is null or not coalesce(v_se.choices_randomized, false) then
+      v_choice := public.fn_build_choice_order(v_se.exam_id, true);
+      v_choice_randomized := true;
+    else
+      v_choice := v_se.choice_order;
+      v_choice_randomized := true;
+    end if;
   else
     v_choice := null;
+    v_choice_randomized := false;
   end if;
 
-  v_choice_changed := v_choice is distinct from v_se.choice_order;
+  v_choice_changed :=
+    v_choice is distinct from v_se.choice_order
+    or v_choice_randomized is distinct from coalesce(v_se.choices_randomized, false);
 
   if v_order_changed or v_choice_changed then
     update public.student_exams
     set question_order = v_order,
         choice_order = v_choice,
+        choices_randomized = v_choice_randomized,
         current_question_index = case
           when v_order_changed then 0
           else v_se.current_question_index
@@ -262,21 +281,26 @@ begin
 
   v_order := to_jsonb(v_qids);
   if v_exam.randomize_questions then
-    select jsonb_agg(qid) into v_order
-    from (select unnest(v_qids) as qid order by random()) s;
+    select jsonb_agg(qid order by random()) into v_order
+    from unnest(v_qids) as s(qid);
   end if;
 
-  v_choice_order := public.fn_build_choice_order(p_exam_id, v_exam.randomize_choices);
+  if v_exam.randomize_choices then
+    v_choice_order := public.fn_build_choice_order(p_exam_id, true);
+  else
+    v_choice_order := null;
+  end if;
 
   select coalesce(max(attempt_number), 0) + 1 into v_attempt
   from public.student_exams
   where exam_id = p_exam_id and student_user_id = v_user_id;
 
   insert into public.student_exams
-    (exam_id, student_user_id, status, started_at, question_order, choice_order,
+    (exam_id, student_user_id, status, started_at, question_order, choice_order, choices_randomized,
      current_question_index, time_used_seconds, is_online, last_active_at, attempt_number)
   values
-    (p_exam_id, v_user_id, 'in_progress', now(), v_order, v_choice_order, 0, 0, true, now(), v_attempt)
+    (p_exam_id, v_user_id, 'in_progress', now(), v_order, v_choice_order, (v_choice_order is not null),
+     0, 0, true, now(), v_attempt)
   returning id into v_se_id;
 
   insert into public.activity_logs

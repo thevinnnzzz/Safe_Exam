@@ -1,0 +1,367 @@
+-- ============================================================================
+-- Exam randomization fix
+-- ----------------------------------------------------------------------------
+--   * randomize_choices was saved by the exam editor but never applied: no
+--     function ordered a question's choices per student, so every student saw
+--     the author's order. Each attempt now freezes its own choice_order
+--     (question_id -> [choice_id, ...]) at start, mirroring question_order.
+--   * randomize_questions only affected brand-new attempts. Turning it on for
+--     an exam whose students had already opened an attempt (answers autosave
+--     starts them as in_progress) left their frozen order untouched, so it
+--     looked like the toggle did nothing. Attempts with no saved answers are
+--     now re-ordered on resume; attempts that already have answers keep their
+--     order (changing it mid-exam would scramble their work).
+-- ============================================================================
+
+alter table public.student_exams
+  add column if not exists choice_order jsonb;
+
+comment on column public.student_exams.choice_order is
+  'Frozen per-attempt choice order: {question_id: [choice_id, ...]} (possibly shuffled).';
+
+-- ----------------------------------------------------------------------------
+-- Build a choice_order snapshot for an exam. When p_randomize is false the
+-- choices keep their authored position, which keeps the snapshot meaningful
+-- for every attempt.
+-- ----------------------------------------------------------------------------
+create or replace function public.fn_build_choice_order(p_exam_id uuid, p_randomize boolean)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_result jsonb := '{}'::jsonb;
+  v_qid uuid;
+  v_choices jsonb;
+begin
+  for v_qid in
+    select eq.question_id from public.exam_questions eq where eq.exam_id = p_exam_id
+  loop
+    select coalesce(
+             jsonb_agg(c.id order by case when p_randomize then random() end, c.position),
+             '[]'::jsonb)
+    into v_choices
+    from public.choices c
+    where c.question_id = v_qid;
+
+    v_result := v_result || jsonb_build_object(v_qid::text, v_choices);
+  end loop;
+
+  return v_result;
+end;
+$$;
+
+revoke all on function public.fn_build_choice_order(uuid, boolean) from public, anon, authenticated;
+
+-- ----------------------------------------------------------------------------
+-- Bring an untouched in-progress attempt in line with the exam's current
+-- randomization settings. Safe to call on every resume: it only rewrites an
+-- attempt that has no answers yet, and only when the stored order is still the
+-- authored order (or the choice snapshot is missing).
+-- ----------------------------------------------------------------------------
+create or replace function public.fn_refresh_attempt_randomization(p_student_exam_id uuid)
+returns void
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_se public.student_exams%rowtype;
+  v_exam public.exams%rowtype;
+  v_qids uuid[];
+  v_base jsonb;
+  v_order jsonb;
+  v_reordered boolean := false;
+begin
+  select * into v_se from public.student_exams where id = p_student_exam_id;
+  if v_se is null or v_se.status <> 'in_progress' then
+    return;
+  end if;
+
+  select * into v_exam from public.exams where id = v_se.exam_id;
+  if v_exam is null or (not v_exam.randomize_questions and not v_exam.randomize_choices) then
+    return;
+  end if;
+
+  -- An attempt that already has answers keeps its frozen order.
+  if exists (select 1 from public.student_answers a where a.student_exam_id = v_se.id) then
+    return;
+  end if;
+
+  select array_agg(qid) into v_qids
+  from (select eq.question_id as qid from public.exam_questions eq
+        where eq.exam_id = v_se.exam_id order by eq.position) s;
+
+  if v_qids is null then
+    return;
+  end if;
+
+  v_base := to_jsonb(v_qids);
+  v_order := coalesce(v_se.question_order, v_base);
+
+  -- Only replace an order that is still the authored one; an already shuffled
+  -- order is left alone so resumes do not feel like a new exam.
+  if v_exam.randomize_questions and v_order = v_base then
+    select jsonb_agg(qid) into v_order
+    from (select unnest(v_qids) as qid order by random()) s;
+  end if;
+
+  v_reordered := v_order is distinct from v_se.question_order;
+
+  if v_reordered or (v_exam.randomize_choices and v_se.choice_order is null) then
+    update public.student_exams
+    set question_order = v_order,
+        choice_order = case
+          when v_exam.randomize_choices then public.fn_build_choice_order(v_se.exam_id, true)
+          else v_se.choice_order
+        end,
+        current_question_index = case when v_reordered then 0 else v_se.current_question_index end
+    where id = v_se.id;
+  end if;
+end;
+$$;
+
+revoke all on function public.fn_refresh_attempt_randomization(uuid) from public, anon, authenticated;
+
+-- ----------------------------------------------------------------------------
+-- fn_start_exam: identical to the retakes version, now also freezing
+-- choice_order and refreshing an untouched attempt on resume.
+-- ----------------------------------------------------------------------------
+create or replace function public.fn_start_exam(p_exam_id uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_user_id uuid := auth.uid();
+  v_exam exams%rowtype;
+  v_qids uuid[];
+  v_order jsonb;
+  v_choice_order jsonb;
+  v_se_id uuid;
+  v_attempt int;
+  v_existing int := 0;
+  v_retakes int := 0;
+begin
+  if public.auth_app_role() <> 'student' then
+    raise exception 'Forbidden';
+  end if;
+
+  if not public.fn_session_valid() then
+    raise exception 'SESSION_TAKEN: This account signed in on another device. Please sign in again on this device to continue.';
+  end if;
+
+  if not exists (
+    select 1 from public.exam_access
+    where exam_id = p_exam_id and student_user_id = v_user_id
+  ) then
+    raise exception 'You are not assigned to this exam';
+  end if;
+
+  select * into v_exam from public.exams where id = p_exam_id for update;
+  if v_exam is null or v_exam.status <> 'published' then
+    raise exception 'Exam is not available';
+  end if;
+  if v_exam.start_time is not null and v_exam.start_time > now() then
+    raise exception 'Exam has not started yet';
+  end if;
+  if v_exam.end_time is not null and v_exam.end_time < now() then
+    raise exception 'Exam has ended';
+  end if;
+
+  -- resume the most recent in-progress attempt only (never consumes allowance)
+  select se.id into v_se_id from public.student_exams se
+  where se.exam_id = p_exam_id and se.student_user_id = v_user_id
+    and se.status = 'in_progress'
+  order by se.started_at desc nulls last
+  limit 1;
+
+  if v_se_id is not null then
+    update public.student_exams
+    set is_online = true, last_active_at = now()
+    where id = v_se_id;
+
+    -- pick up randomization enabled after this attempt was opened, while the
+    -- student has not answered anything yet
+    perform public.fn_refresh_attempt_randomization(v_se_id);
+
+    return (select to_jsonb(se) from public.student_exams se where se.id = v_se_id);
+  end if;
+
+  -- retake gate: the first attempt is free, further ones need grants
+  select count(*) into v_existing
+  from public.student_exams
+  where exam_id = p_exam_id and student_user_id = v_user_id;
+
+  select coalesce(retakes_allowed, 0) into v_retakes
+  from public.exam_access
+  where exam_id = p_exam_id and student_user_id = v_user_id;
+
+  if v_existing >= 1 + coalesce(v_retakes, 0) then
+    raise exception 'NO_RETAKE: This exam is already submitted. Ask your instructor to allow another attempt.';
+  end if;
+
+  select array_agg(qid) into v_qids
+  from (select eq.question_id as qid from public.exam_questions eq
+        where eq.exam_id = p_exam_id order by eq.position) s;
+
+  if v_qids is null then
+    raise exception 'Exam has no questions';
+  end if;
+
+  v_order := to_jsonb(v_qids);
+  if v_exam.randomize_questions then
+    select jsonb_agg(qid) into v_order
+    from (select unnest(v_qids) as qid order by random()) s;
+  end if;
+
+  v_choice_order := public.fn_build_choice_order(p_exam_id, v_exam.randomize_choices);
+
+  select coalesce(max(attempt_number), 0) + 1 into v_attempt
+  from public.student_exams
+  where exam_id = p_exam_id and student_user_id = v_user_id;
+
+  insert into public.student_exams
+    (exam_id, student_user_id, status, started_at, question_order, choice_order,
+     current_question_index, time_used_seconds, is_online, last_active_at, attempt_number)
+  values
+    (p_exam_id, v_user_id, 'in_progress', now(), v_order, v_choice_order, 0, 0, true, now(), v_attempt)
+  returning id into v_se_id;
+
+  insert into public.activity_logs
+    (student_exam_id, student_user_id, exam_id, event_type, risk_points, meta)
+  values (v_se_id, v_user_id, p_exam_id, 'started', 0, '{}'::jsonb);
+
+  return (select to_jsonb(se) from public.student_exams se where se.id = v_se_id);
+end;
+$$;
+
+-- ----------------------------------------------------------------------------
+-- fn_my_current_attempt: same behavior plus the untouched-attempt refresh so
+-- the exam page's automatic resume sees the current randomization too.
+-- ----------------------------------------------------------------------------
+create or replace function public.fn_my_current_attempt(p_exam_id uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_user_id uuid := auth.uid();
+  v_se_id uuid;
+begin
+  if public.auth_app_role() <> 'student' then
+    raise exception 'Forbidden';
+  end if;
+
+  if not public.fn_session_valid() then
+    raise exception 'SESSION_TAKEN: This account signed in on another device. Please sign in again on this device to continue.';
+  end if;
+
+  select se.id into v_se_id
+  from public.student_exams se
+  where se.exam_id = p_exam_id
+    and se.student_user_id = v_user_id
+    and se.status = 'in_progress'
+  order by se.started_at desc nulls last
+  limit 1;
+
+  if v_se_id is null then
+    return null;
+  end if;
+
+  update public.student_exams
+  set is_online = true, last_active_at = now()
+  where id = v_se_id;
+
+  perform public.fn_refresh_attempt_randomization(v_se_id);
+
+  return (select to_jsonb(se) from public.student_exams se where se.id = v_se_id);
+end;
+$$;
+
+-- ----------------------------------------------------------------------------
+-- fn_student_exam_questions: serve question order from question_order and, for
+-- multiple-choice questions, choice order from the attempt's choice_order.
+-- (Same as the rubric version, additive choice ordering + fallback for older
+-- attempts that have no snapshot.)
+-- ----------------------------------------------------------------------------
+create or replace function public.fn_student_exam_questions(p_student_exam_id uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_user_id uuid := auth.uid();
+  v_se student_exams%rowtype;
+  v_exam exams%rowtype;
+  v_result jsonb;
+begin
+  if public.auth_app_role() <> 'student' then
+    raise exception 'Forbidden';
+  end if;
+
+  if not public.fn_session_valid() then
+    raise exception 'SESSION_TAKEN: This account signed in on another device. Please sign in again on this device to continue.';
+  end if;
+
+  select * into v_se from public.student_exams
+  where id = p_student_exam_id and student_user_id = v_user_id;
+
+  if v_se is null then
+    raise exception 'Forbidden';
+  end if;
+
+  select * into v_exam from public.exams where id = v_se.exam_id;
+  if v_exam.status <> 'published' then
+    raise exception 'Exam not available';
+  end if;
+  if v_exam.start_time is not null and v_exam.start_time > now() then
+    raise exception 'Exam has not started yet';
+  end if;
+  if v_exam.end_time is not null and v_exam.end_time < now() then
+    raise exception 'Exam has ended';
+  end if;
+
+  select coalesce(jsonb_agg(jsonb_build_object(
+      'exam_id', v_se.exam_id,
+      'question_id', q.id,
+      'position', t.pos,
+      'points', q.points,
+      'content', q.content,
+      'difficulty', q.difficulty,
+      'category', q.category,
+      'explanation', null,
+      'question_type', coalesce(q.question_type, 'multiple_choice'),
+      'rubric', case when coalesce(q.question_type, 'multiple_choice') = 'essay' then q.rubric else null end,
+      'min_words', coalesce(q.min_words, 0),
+      'max_words', q.max_words,
+      'choices', case
+        when coalesce(q.question_type, 'multiple_choice') = 'essay' then '[]'::jsonb
+        when v_se.choice_order ? q.id::text then (
+          select coalesce(jsonb_agg(jsonb_build_object(
+                    'id', c.id, 'content', c.content, 'position', ct.pos)
+                    order by ct.pos), '[]'::jsonb)
+          from jsonb_array_elements_text(v_se.choice_order -> q.id::text) with ordinality as ct(cid, pos)
+          join public.choices c on c.id = ct.cid::uuid
+        )
+        else (
+          select coalesce(jsonb_agg(jsonb_build_object(
+                    'id', c.id, 'content', c.content, 'position', c.position)
+                    order by c.position), '[]'::jsonb)
+          from public.choices c where c.question_id = q.id
+        )
+      end
+    ) order by t.pos), '[]'::jsonb) into v_result
+  from lateral jsonb_array_elements_text(v_se.question_order) with ordinality as t(qid, pos)
+  join public.questions q on q.id = t.qid::uuid;
+
+  return v_result;
+end;
+$$;
+
+revoke all on function public.fn_student_exam_questions(uuid) from anon, public;
+grant execute on function public.fn_student_exam_questions(uuid) to authenticated, service_role;

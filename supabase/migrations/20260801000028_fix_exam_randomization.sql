@@ -1,28 +1,44 @@
 -- ============================================================================
--- Exam randomization fix
+-- Exam randomization fix (revision 2)
 -- ----------------------------------------------------------------------------
---   * randomize_choices was saved by the exam editor but never applied: no
---     function ordered a question's choices per student, so every student saw
---     the author's order. Each attempt now freezes its own choice_order
---     (question_id -> [choice_id, ...]) at start, mirroring question_order.
---   * randomize_questions only affected brand-new attempts. Turning it on for
---     an exam whose students had already opened an attempt (answers autosave
---     starts them as in_progress) left their frozen order untouched, so it
---     looked like the toggle did nothing. Attempts with no saved answers are
---     now re-ordered on resume; attempts that already have answers keep their
---     order (changing it mid-exam would scramble their work).
+-- Problems fixed:
+--
+--  1. randomize_choices was saved by the exam editor but never applied to
+--     anything: no function ever built a per-student choice order, so every
+--     student saw the author's order. Each attempt now freezes its own
+--     choice_order (question_id -> [choice_id, ...]) next to question_order.
+--
+--  2. randomize_questions only ever applied when a NEW attempt row was
+--     created. Any attempt already sitting in student_exams as 'in_progress'
+--     — which is what both "Begin exam" and the automatic resume return — kept
+--     its old order forever, so enabling the toggle after students had opened
+--     the exam looked like it did nothing (and granting a retake does not help
+--     while an attempt is still in progress).
+--
+--     fn_sync_attempt_randomization now reconciles an in-progress attempt with
+--     the exam's CURRENT settings every time it is resumed (fn_start_exam and
+--     fn_my_current_attempt):
+--       * questions: shuffled when the setting is on and the stored order is
+--         still the authored one; restored to the authored order when the
+--         setting is off; stale orders (question set edited since) rebuilt.
+--       * choices: shuffled snapshot created when the setting is on and no
+--         snapshot exists yet; cleared when the setting is off.
+--     Answers are stored by question id / choice id, so reordering never
+--     touches saved answers and grading is unaffected. The question index is
+--     only reset to 0 when the question order actually changes.
+--
+-- Safe to run more than once (idempotent).
 -- ============================================================================
 
 alter table public.student_exams
   add column if not exists choice_order jsonb;
 
 comment on column public.student_exams.choice_order is
-  'Frozen per-attempt choice order: {question_id: [choice_id, ...]} (possibly shuffled).';
+  'Frozen per-attempt choice order: {question_id: [choice_id, ...]} (possibly shuffled). Null = use the authored order.';
 
 -- ----------------------------------------------------------------------------
--- Build a choice_order snapshot for an exam. When p_randomize is false the
--- choices keep their authored position, which keeps the snapshot meaningful
--- for every attempt.
+-- Build a choice_order snapshot for an exam. p_randomize = false keeps the
+-- authored order.
 -- ----------------------------------------------------------------------------
 create or replace function public.fn_build_choice_order(p_exam_id uuid, p_randomize boolean)
 returns jsonb
@@ -55,12 +71,10 @@ $$;
 revoke all on function public.fn_build_choice_order(uuid, boolean) from public, anon, authenticated;
 
 -- ----------------------------------------------------------------------------
--- Bring an untouched in-progress attempt in line with the exam's current
--- randomization settings. Safe to call on every resume: it only rewrites an
--- attempt that has no answers yet, and only when the stored order is still the
--- authored order (or the choice snapshot is missing).
+-- Make one in-progress attempt match the exam's current randomization flags.
+-- Called on every resume; only writes when something actually needs to change.
 -- ----------------------------------------------------------------------------
-create or replace function public.fn_refresh_attempt_randomization(p_student_exam_id uuid)
+create or replace function public.fn_sync_attempt_randomization(p_student_exam_id uuid)
 returns void
 language plpgsql
 security definer
@@ -72,7 +86,11 @@ declare
   v_qids uuid[];
   v_base jsonb;
   v_order jsonb;
-  v_reordered boolean := false;
+  v_choice jsonb;
+  v_base_set text[];
+  v_order_set text[];
+  v_order_changed boolean := false;
+  v_choice_changed boolean := false;
 begin
   select * into v_se from public.student_exams where id = p_student_exam_id;
   if v_se is null or v_se.status <> 'in_progress' then
@@ -80,53 +98,73 @@ begin
   end if;
 
   select * into v_exam from public.exams where id = v_se.exam_id;
-  if v_exam is null or (not v_exam.randomize_questions and not v_exam.randomize_choices) then
+  if v_exam is null then
     return;
   end if;
 
-  -- An attempt that already has answers keeps its frozen order.
-  if exists (select 1 from public.student_answers a where a.student_exam_id = v_se.id) then
-    return;
-  end if;
-
-  select array_agg(qid) into v_qids
+  select coalesce(array_agg(qid), '{}'::uuid[]) into v_qids
   from (select eq.question_id as qid from public.exam_questions eq
         where eq.exam_id = v_se.exam_id order by eq.position) s;
 
-  if v_qids is null then
+  if coalesce(array_length(v_qids, 1), 0) = 0 then
     return;
   end if;
 
   v_base := to_jsonb(v_qids);
   v_order := coalesce(v_se.question_order, v_base);
 
-  -- Only replace an order that is still the authored one; an already shuffled
-  -- order is left alone so resumes do not feel like a new exam.
-  if v_exam.randomize_questions and v_order = v_base then
-    select jsonb_agg(qid) into v_order
-    from (select unnest(v_qids) as qid order by random()) s;
+  -- Rebuild a stale order (questions added/removed since the attempt started).
+  select coalesce(array_agg(x order by x), '{}'::text[])
+  into v_order_set
+  from jsonb_array_elements_text(v_order) as s(x);
+
+  select coalesce(array_agg(x::text order by x::text), '{}'::text[])
+  into v_base_set
+  from unnest(v_qids) as s(x);
+
+  if v_order_set <> v_base_set then
+    v_order := v_base;
   end if;
 
-  v_reordered := v_order is distinct from v_se.question_order;
+  if v_exam.randomize_questions then
+    -- only shuffle an order that has not been shuffled yet; a stored shuffled
+    -- order stays frozen for the rest of the attempt
+    if v_order = v_base then
+      select jsonb_agg(qid) into v_order
+      from (select unnest(v_qids) as qid order by random()) s;
+    end if;
+  else
+    v_order := v_base;
+  end if;
 
-  if v_reordered or (v_exam.randomize_choices and v_se.choice_order is null) then
+  v_order_changed := v_order is distinct from v_se.question_order;
+
+  if v_exam.randomize_choices then
+    v_choice := coalesce(v_se.choice_order, public.fn_build_choice_order(v_se.exam_id, true));
+  else
+    v_choice := null;
+  end if;
+
+  v_choice_changed := v_choice is distinct from v_se.choice_order;
+
+  if v_order_changed or v_choice_changed then
     update public.student_exams
     set question_order = v_order,
-        choice_order = case
-          when v_exam.randomize_choices then public.fn_build_choice_order(v_se.exam_id, true)
-          else v_se.choice_order
-        end,
-        current_question_index = case when v_reordered then 0 else v_se.current_question_index end
+        choice_order = v_choice,
+        current_question_index = case
+          when v_order_changed then 0
+          else v_se.current_question_index
+        end
     where id = v_se.id;
   end if;
 end;
 $$;
 
-revoke all on function public.fn_refresh_attempt_randomization(uuid) from public, anon, authenticated;
+revoke all on function public.fn_sync_attempt_randomization(uuid) from public, anon, authenticated;
 
 -- ----------------------------------------------------------------------------
--- fn_start_exam: identical to the retakes version, now also freezing
--- choice_order and refreshing an untouched attempt on resume.
+-- fn_start_exam: same behavior as the retakes version, plus a frozen
+-- choice_order for new attempts and a settings sync when resuming.
 -- ----------------------------------------------------------------------------
 create or replace function public.fn_start_exam(p_exam_id uuid)
 returns jsonb
@@ -183,9 +221,8 @@ begin
     set is_online = true, last_active_at = now()
     where id = v_se_id;
 
-    -- pick up randomization enabled after this attempt was opened, while the
-    -- student has not answered anything yet
-    perform public.fn_refresh_attempt_randomization(v_se_id);
+    -- apply randomization settings changed after this attempt was opened
+    perform public.fn_sync_attempt_randomization(v_se_id);
 
     return (select to_jsonb(se) from public.student_exams se where se.id = v_se_id);
   end if;
@@ -239,8 +276,8 @@ end;
 $$;
 
 -- ----------------------------------------------------------------------------
--- fn_my_current_attempt: same behavior plus the untouched-attempt refresh so
--- the exam page's automatic resume sees the current randomization too.
+-- fn_my_current_attempt: same behavior plus the settings sync, so the exam
+-- page's automatic resume also picks up randomization changes.
 -- ----------------------------------------------------------------------------
 create or replace function public.fn_my_current_attempt(p_exam_id uuid)
 returns jsonb
@@ -276,17 +313,16 @@ begin
   set is_online = true, last_active_at = now()
   where id = v_se_id;
 
-  perform public.fn_refresh_attempt_randomization(v_se_id);
+  perform public.fn_sync_attempt_randomization(v_se_id);
 
   return (select to_jsonb(se) from public.student_exams se where se.id = v_se_id);
 end;
 $$;
 
 -- ----------------------------------------------------------------------------
--- fn_student_exam_questions: serve question order from question_order and, for
--- multiple-choice questions, choice order from the attempt's choice_order.
--- (Same as the rubric version, additive choice ordering + fallback for older
--- attempts that have no snapshot.)
+-- fn_student_exam_questions: serve the attempt's question order and, for
+-- multiple-choice questions, the attempt's choice order (falling back to the
+-- authored order when the attempt has no choice snapshot).
 -- ----------------------------------------------------------------------------
 create or replace function public.fn_student_exam_questions(p_student_exam_id uuid)
 returns jsonb
@@ -341,11 +377,12 @@ begin
       'max_words', q.max_words,
       'choices', case
         when coalesce(q.question_type, 'multiple_choice') = 'essay' then '[]'::jsonb
-        when v_se.choice_order ? q.id::text then (
+        when jsonb_typeof(v_se.choice_order -> q.id::text) = 'array' then (
           select coalesce(jsonb_agg(jsonb_build_object(
                     'id', c.id, 'content', c.content, 'position', ct.pos)
                     order by ct.pos), '[]'::jsonb)
-          from jsonb_array_elements_text(v_se.choice_order -> q.id::text) with ordinality as ct(cid, pos)
+          from jsonb_array_elements_text(v_se.choice_order -> q.id::text)
+               with ordinality as ct(cid, pos)
           join public.choices c on c.id = ct.cid::uuid
         )
         else (
@@ -365,3 +402,16 @@ $$;
 
 revoke all on function public.fn_student_exam_questions(uuid) from anon, public;
 grant execute on function public.fn_student_exam_questions(uuid) to authenticated, service_role;
+
+-- ----------------------------------------------------------------------------
+-- Handy checks (run these yourself after applying):
+--
+--   -- are the toggles actually stored?
+--   select id, title, randomize_questions, randomize_choices from public.exams;
+--
+--   -- what each attempt has frozen?
+--   select se.id, u.full_name, se.status, se.question_order, se.choice_order
+--   from public.student_exams se
+--   join public.users u on u.id = se.student_user_id
+--   order by se.started_at desc;
+-- ----------------------------------------------------------------------------

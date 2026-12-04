@@ -229,6 +229,7 @@ export function ExamEditorPage() {
       toast.success(editing ? 'Exam updated' : 'Exam created')
       queryClient.invalidateQueries({ queryKey: ['teacher-exams'] })
       queryClient.invalidateQueries({ queryKey: ['teacher-students'] })
+      if (examId) queryClient.invalidateQueries({ queryKey: ['teacher-exam-detail', examId] })
       navigate(`/teacher/exams/${id}`)
     },
     onError: (err) =>

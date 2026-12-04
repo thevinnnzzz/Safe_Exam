@@ -251,6 +251,20 @@ export function ExamEditorPage() {
     )
   }
 
+  // Bulk add/remove used by the "Select all" controls in the add dialog.
+  const addQuestions = (questions: SelectedQuestion[]) => {
+    setSelected((prev) => {
+      const existing = new Set(prev.map((q) => q.question_id))
+      const additions = questions.filter((q) => !existing.has(q.question_id))
+      return additions.length ? [...prev, ...additions] : prev
+    })
+  }
+
+  const removeQuestions = (questionIds: string[]) => {
+    const ids = new Set(questionIds)
+    setSelected((prev) => prev.filter((q) => !ids.has(q.question_id)))
+  }
+
   const move = (index: number, dir: -1 | 1) => {
     setSelected((prev) => {
       const next = [...prev]
@@ -564,7 +578,14 @@ export function ExamEditorPage() {
         </div>
       </form>
 
-      <AddQuestionsDialog open={addDialog} onOpenChange={setAddDialog} selected={selected} onToggle={toggleQuestion} />
+      <AddQuestionsDialog
+        open={addDialog}
+        onOpenChange={setAddDialog}
+        selected={selected}
+        onToggle={toggleQuestion}
+        onAddMany={addQuestions}
+        onRemoveMany={removeQuestions}
+      />
     </div>
   )
 }
@@ -620,11 +641,15 @@ function AddQuestionsDialog({
   onOpenChange,
   selected,
   onToggle,
+  onAddMany,
+  onRemoveMany,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   selected: SelectedQuestion[]
   onToggle: (question: SelectedQuestion) => void
+  onAddMany: (questions: SelectedQuestion[]) => void
+  onRemoveMany: (questionIds: string[]) => void
 }) {
   const [expandedBank, setExpandedBank] = useState<string | null>(null)
   const [search, setSearch] = useState('')
@@ -643,6 +668,8 @@ function AddQuestionsDialog({
   const selectedCount = selected.length
 
   const filteredQuestions = bankQuestions.filter((q) => q.content.toLowerCase().includes(search.toLowerCase()))
+  const selectedInView = filteredQuestions.filter((q) => selectedIds.has(q.question_id)).length
+  const allInViewSelected = filteredQuestions.length > 0 && selectedInView === filteredQuestions.length
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -689,25 +716,56 @@ function AddQuestionsDialog({
                     ) : filteredQuestions.length === 0 ? (
                       <p className="py-4 text-center text-sm text-muted-foreground">No matching questions.</p>
                     ) : (
-                      filteredQuestions.map((q) => {
-                        const isSelected = selectedIds.has(q.question_id)
-                        const isEssay = (q.question_type ?? 'multiple_choice') === 'essay'
-                        return (
-                          <button
-                            key={q.question_id}
-                            type="button"
-                            onClick={() => onToggle(q)}
-                            className={`flex w-full items-start gap-3 rounded-md border px-3 py-2 text-left text-sm transition-colors ${
-                              isSelected ? 'border-primary bg-primary/5' : 'hover:bg-muted'
-                            }`}
-                          >
-                            {isSelected ? <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-primary" /> : <Plus className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />}
-                            <span className="min-w-0 flex-1">{q.content}</span>
-                            <Badge variant={isEssay ? 'info' : 'secondary'}>{isEssay ? 'Essay' : 'MCQ'}</Badge>
-                            <Badge variant="secondary">{q.points} pts</Badge>
-                          </button>
-                        )
-                      })
+                      <>
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-muted/50 px-2 py-1.5">
+                          <span className="text-xs text-muted-foreground">
+                            {filteredQuestions.length} question{filteredQuestions.length === 1 ? '' : 's'}
+                            {search.trim() ? ' matching your search' : ' in this bank'} · {selectedInView} selected
+                          </span>
+                          <div className="flex gap-1.5">
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              type="button"
+                              className="h-7 px-2 text-xs"
+                              disabled={allInViewSelected}
+                              onClick={() => onAddMany(filteredQuestions)}
+                            >
+                              <CheckCircle2 className="h-3.5 w-3.5" />
+                              Select all
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              type="button"
+                              className="h-7 px-2 text-xs"
+                              disabled={selectedInView === 0}
+                              onClick={() => onRemoveMany(filteredQuestions.map((q) => q.question_id))}
+                            >
+                              Clear
+                            </Button>
+                          </div>
+                        </div>
+                        {filteredQuestions.map((q) => {
+                          const isSelected = selectedIds.has(q.question_id)
+                          const isEssay = (q.question_type ?? 'multiple_choice') === 'essay'
+                          return (
+                            <button
+                              key={q.question_id}
+                              type="button"
+                              onClick={() => onToggle(q)}
+                              className={`flex w-full items-start gap-3 rounded-md border px-3 py-2 text-left text-sm transition-colors ${
+                                isSelected ? 'border-primary bg-primary/5' : 'hover:bg-muted'
+                              }`}
+                            >
+                              {isSelected ? <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-primary" /> : <Plus className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />}
+                              <span className="min-w-0 flex-1">{q.content}</span>
+                              <Badge variant={isEssay ? 'info' : 'secondary'}>{isEssay ? 'Essay' : 'MCQ'}</Badge>
+                              <Badge variant="secondary">{q.points} pts</Badge>
+                            </button>
+                          )
+                        })}
+                      </>
                     )}
                   </div>
                 ) : null}

@@ -470,6 +470,13 @@ export function ExamEditorPage() {
             <CardHeader>
               <CardTitle className="text-base">Behaviour</CardTitle>
               <CardDescription>Randomization and post-exam visibility.</CardDescription>
+              {editing && existingQuery.data ? (
+                <p className="text-xs text-muted-foreground">
+                  Saved on the server: questions{' '}
+                  {existingQuery.data.exam.randomize_questions ? 'shuffled' : 'in author order'} · choices{' '}
+                  {existingQuery.data.exam.randomize_choices ? 'shuffled' : 'in author order'}
+                </p>
+              ) : null}
             </CardHeader>
             <CardContent className="space-y-4">
               <ToggleRow

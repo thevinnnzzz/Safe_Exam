@@ -162,6 +162,18 @@ $$;
 
 revoke all on function public.fn_sync_attempt_randomization(uuid) from public, anon, authenticated;
 
+-- One-time backfill: bring every attempt that is open right now in line with
+-- its exam's settings, so the fix takes effect without waiting for a reload.
+do $$
+declare
+  v_id uuid;
+begin
+  for v_id in select id from public.student_exams where status = 'in_progress' loop
+    perform public.fn_sync_attempt_randomization(v_id);
+  end loop;
+end;
+$$;
+
 -- ----------------------------------------------------------------------------
 -- fn_start_exam: same behavior as the retakes version, plus a frozen
 -- choice_order for new attempts and a settings sync when resuming.
@@ -361,6 +373,11 @@ begin
   if v_exam.end_time is not null and v_exam.end_time < now() then
     raise exception 'Exam has ended';
   end if;
+
+  -- Last-chance sync: whichever path loaded this attempt, make sure it matches
+  -- the exam's current randomization before serving questions.
+  perform public.fn_sync_attempt_randomization(v_se.id);
+  select * into v_se from public.student_exams where id = p_student_exam_id;
 
   select coalesce(jsonb_agg(jsonb_build_object(
       'exam_id', v_se.exam_id,

@@ -23,6 +23,7 @@ const questionSchema = z
     choices: z.array(z.string()).length(4),
     correctIndex: z.coerce.number().int().min(0).max(3),
     model_answer: z.string().optional(),
+    rubric: z.string().max(5000, 'Rubric is too long (5000 characters max).').optional(),
     min_words: z.coerce.number().min(0).max(10000).optional(),
     max_words: z.coerce.number().min(0).max(10000).optional(),
     essay_keywords: z.string().optional(),
@@ -53,6 +54,7 @@ export interface QuestionFormData {
   explanation: string | null
   question_type: 'multiple_choice' | 'essay'
   model_answer: string | null
+  rubric: string | null
   min_words: number
   max_words: number | null
   essay_keywords: string[]
@@ -89,6 +91,7 @@ export function QuestionFormDialog({ open, onOpenChange, bankId, initial, onSave
       choices: ['', '', '', ''],
       correctIndex: 0,
       model_answer: '',
+      rubric: '',
       min_words: 0,
       max_words: 0,
       essay_keywords: '',
@@ -107,6 +110,7 @@ export function QuestionFormDialog({ open, onOpenChange, bankId, initial, onSave
         choices: initial && initial.choices.length === 4 ? initial.choices.map((c) => c.content) : ['', '', '', ''],
         correctIndex: initial ? Math.max(0, initial.choices.findIndex((c) => c.is_correct)) : 0,
         model_answer: initial?.model_answer ?? '',
+        rubric: initial?.rubric ?? '',
         min_words: initial?.min_words ?? 0,
         max_words: initial?.max_words ?? 0,
         essay_keywords: (initial?.essay_keywords ?? []).join('\n'),
@@ -132,6 +136,7 @@ export function QuestionFormDialog({ open, onOpenChange, bankId, initial, onSave
         explanation: values.explanation || null,
         question_type: values.question_type,
         model_answer: values.question_type === 'essay' ? values.model_answer || null : null,
+        rubric: values.question_type === 'essay' ? values.rubric || null : null,
         min_words: values.question_type === 'essay' ? (values.min_words ?? 0) : 0,
         max_words: values.question_type === 'essay' && (values.max_words ?? 0) > 0 ? (values.max_words as number) : null,
         essay_keywords: keywords,
@@ -271,6 +276,20 @@ export function QuestionFormDialog({ open, onOpenChange, bankId, initial, onSave
             </div>
           ) : (
             <div className="space-y-4 rounded-lg border bg-muted/30 p-3">
+              <div className="space-y-2">
+                <Label htmlFor="q-rubric">Rubric / grading criteria</Label>
+                <Textarea
+                  id="q-rubric"
+                  rows={5}
+                  placeholder={'40 pts — Clear thesis and argument\n30 pts — Use of evidence\n20 pts — Organization\n10 pts — Grammar and mechanics'}
+                  {...register('rubric')}
+                />
+                <p className="text-xs text-muted-foreground">
+                  Shown to students while they take the exam through the “Rubric” button on this essay question. Leave
+                  empty to hide nothing — students will see that no rubric was provided.
+                </p>
+                {errors.rubric ? <p className="text-xs text-destructive">{errors.rubric.message}</p> : null}
+              </div>
               <div className="space-y-2">
                 <Label htmlFor="q-max">Max words (0 = no limit)</Label>
                 <Input id="q-max" type="number" min={0} max={10000} {...register('max_words')} />

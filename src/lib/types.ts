@@ -67,6 +67,7 @@ export interface Question {
   created_at: string
   question_type: QuestionType
   model_answer: string | null
+  rubric: string | null
   min_words: number
   max_words: number | null
   essay_keywords: string[]
@@ -227,6 +228,7 @@ export interface ExamQuestionPublic {
   category: string | null
   explanation: string | null
   question_type: QuestionType
+  rubric: string | null
   min_words: number
   max_words: number | null
   choices: PublicChoice[]

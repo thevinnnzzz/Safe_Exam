@@ -12,6 +12,7 @@ import {
   Flag,
   Loader2,
   Save,
+  ScrollText,
   ShieldAlert,
   Timer,
 } from 'lucide-react'
@@ -29,6 +30,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Progress } from '@/components/ui/progress'
 import { Badge } from '@/components/ui/badge'
 import { Textarea } from '@/components/ui/textarea'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { ConfirmDialog } from '@/components/common/confirm-dialog'
 import { RiskBadge } from '@/components/common/risk-badge'
 import { QuestionPalette } from '@/components/features/student/question-palette'
@@ -91,6 +93,7 @@ export function StudentExamPage() {
   const [remainingSeconds, setRemainingSeconds] = useState(0)
   const [saveStatus, setSaveStatus] = useState<SaveStatus>('idle')
   const [confirmSubmit, setConfirmSubmit] = useState(false)
+  const [rubricOpen, setRubricOpen] = useState(false)
   const [violation, setViolation] = useState<{ eventType: string; points: number; total: number; level: RiskLevel } | null>(null)
 
   const answersRef = useRef(answers)
@@ -407,6 +410,7 @@ export function StudentExamPage() {
     questionEnterRef.current = Date.now()
     currentIndexRef.current = index
     setCurrentIndex(index)
+    setRubricOpen(false)
     scheduleProgressSave()
   }
 
@@ -644,12 +648,27 @@ export function StudentExamPage() {
               <p className="text-lg font-medium leading-relaxed">{currentQuestion.content}</p>
 
               {(currentQuestion.question_type ?? 'multiple_choice') === 'essay' ? (
-                <EssayAnswer
-                  value={answers[currentQuestion.question_id] ?? ''}
-                  minWords={currentQuestion.min_words ?? 0}
-                  maxWords={currentQuestion.max_words ?? null}
-                  onChange={handleEssayChange}
-                />
+                <>
+                  <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-sky-300/60 bg-sky-50/70 p-3 dark:border-sky-500/30 dark:bg-sky-500/10">
+                    <div className="flex items-center gap-2">
+                      <ScrollText className="h-4 w-4 shrink-0 text-sky-600 dark:text-sky-400" />
+                      <div>
+                        <p className="text-sm font-medium">Grading rubric</p>
+                        <p className="text-xs text-muted-foreground">Check how your answer will be scored.</p>
+                      </div>
+                    </div>
+                    <Button variant="outline" size="sm" onClick={() => setRubricOpen(true)}>
+                      <ScrollText className="h-4 w-4" />
+                      View rubric
+                    </Button>
+                  </div>
+                  <EssayAnswer
+                    value={answers[currentQuestion.question_id] ?? ''}
+                    minWords={currentQuestion.min_words ?? 0}
+                    maxWords={currentQuestion.max_words ?? null}
+                    onChange={handleEssayChange}
+                  />
+                </>
               ) : (
               <div className="mt-5 space-y-2.5">
                 {currentQuestion.choices.map((choice) => (
@@ -723,6 +742,32 @@ export function StudentExamPage() {
           </Card>
         </aside>
       </div>
+
+      <Dialog open={rubricOpen} onOpenChange={setRubricOpen}>
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <ScrollText className="h-5 w-5 text-primary" />
+              Grading rubric
+            </DialogTitle>
+            <DialogDescription>How this essay question will be scored.</DialogDescription>
+          </DialogHeader>
+          {currentQuestion.rubric?.trim() ? (
+            <div className="whitespace-pre-line rounded-lg border bg-muted/40 p-4 text-sm leading-relaxed">
+              {currentQuestion.rubric}
+            </div>
+          ) : (
+            <p className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">
+              Your instructor has not provided a rubric for this question.
+            </p>
+          )}
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setRubricOpen(false)}>
+              Close
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <ConfirmDialog
         open={confirmSubmit}

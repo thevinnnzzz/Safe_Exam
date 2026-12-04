@@ -1,0 +1,17 @@
+[33m468545e[m[33m ([m[1;36mHEAD[m[33m -> [m[1;32mmain[m[33m, [m[1;31morigin/main[m[33m)[m Added Risk Result
+[33m307187f[m Added Clickable Question Difficulty
+[33m99a2ca6[m Added edit passing score %
+[33m9ce2e25[m Added import grade and export exam type
+[33md3561b5[m Added advance sort & search, export result answers, block right click, enhanced live monitor UI
+[33mcc70ff7[m Fixed backend warnings
+[33ma3be2f5[m Added history page, auto grade essay, fixed result page, show/hide history, toast violation, realtime sync for students page
+[33m142595f[m Added set course
+[33mccacc36[m Fixed Student bulk import
+[33md897be7[m Added student bulk import & full screen requirement
+[33mf10d6e1[m Added 1account-1device only policy
+[33me59bfbc[m Added essay type
+[33m510b799[m Added txt import questions
+[33m6237c9d[m Removed logout button redundancy
+[33mbcc0ab5[m added scalability procedure
+[33mc81cd51[m almost done | for feedback
+[33m1a34c68[m First Commit

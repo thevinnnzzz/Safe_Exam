@@ -26,6 +26,7 @@ interface BankQuestion {
   created_at: string
   question_type?: 'multiple_choice' | 'essay'
   model_answer?: string | null
+  rubric?: string | null
   min_words?: number
   max_words?: number | null
   essay_keywords?: string[]
@@ -154,6 +155,13 @@ export function BankDetailPage() {
                           <p className="text-xs font-semibold uppercase tracking-wide">
                             Essay — {(question.essay_keywords ?? []).length > 0 ? 'auto-graded from keywords' : 'manually graded'}
                           </p>
+                          {question.rubric ? (
+                            <p className="mt-1.5 whitespace-pre-line text-xs text-muted-foreground">
+                              <span className="font-medium text-foreground">Rubric (visible to students):</span>
+                              {'\n'}
+                              {question.rubric}
+                            </p>
+                          ) : null}
                           {question.model_answer ? (
                             <p className="mt-1.5 text-sm text-foreground">
                               <span className="font-medium">Model answer:</span> {question.model_answer}
@@ -215,6 +223,7 @@ export function BankDetailPage() {
                             explanation: question.explanation,
                             question_type: (question.question_type ?? 'multiple_choice') as 'multiple_choice' | 'essay',
                             model_answer: question.model_answer ?? null,
+                            rubric: question.rubric ?? null,
                             min_words: question.min_words ?? 0,
                             max_words: question.max_words ?? null,
                             essay_keywords: question.essay_keywords ?? [],

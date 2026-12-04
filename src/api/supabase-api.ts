@@ -470,12 +470,12 @@ export const teacherApi = {
 
   async createQuestion(
     bankId: string | null,
-    q: { content: string; difficulty: string; category: string | null; points: number; explanation: string | null; choices: { content: string; is_correct: boolean }[]; question_type?: string; model_answer?: string | null; min_words?: number; max_words?: number | null; essay_keywords?: string[]; essay_autograde?: boolean },
+    q: { content: string; difficulty: string; category: string | null; points: number; explanation: string | null; choices: { content: string; is_correct: boolean }[]; question_type?: string; model_answer?: string | null; rubric?: string | null; min_words?: number; max_words?: number | null; essay_keywords?: string[]; essay_autograde?: boolean },
   ) {
     const questionType = q.question_type ?? 'multiple_choice'
     const { data: question, error: qError } = await getSupabase()
       .from('questions')
-      .insert({ question_bank_id: bankId, teacher_id: getStoredUser()?.id, content: q.content, difficulty: q.difficulty, category: q.category, points: q.points, explanation: q.explanation, question_type: questionType, model_answer: q.model_answer ?? null, min_words: q.min_words ?? 0, max_words: q.max_words ?? null, essay_keywords: q.essay_keywords ?? [], essay_autograde: q.essay_autograde ?? false })
+      .insert({ question_bank_id: bankId, teacher_id: getStoredUser()?.id, content: q.content, difficulty: q.difficulty, category: q.category, points: q.points, explanation: q.explanation, question_type: questionType, model_answer: q.model_answer ?? null, rubric: q.rubric ?? null, min_words: q.min_words ?? 0, max_words: q.max_words ?? null, essay_keywords: q.essay_keywords ?? [], essay_autograde: q.essay_autograde ?? false })
       .select()
       .single()
     if (qError) throw qError
@@ -488,7 +488,7 @@ export const teacherApi = {
     return question
   },
 
-  async updateQuestion(questionId: string, patch: Partial<{ content: string; difficulty: string; category: string | null; points: number; explanation: string | null; question_type: string; model_answer: string | null; min_words: number; max_words: number | null; essay_keywords: string[]; essay_autograde: boolean }>) {
+  async updateQuestion(questionId: string, patch: Partial<{ content: string; difficulty: string; category: string | null; points: number; explanation: string | null; question_type: string; model_answer: string | null; rubric: string | null; min_words: number; max_words: number | null; essay_keywords: string[]; essay_autograde: boolean }>) {
     const { error } = await getSupabase().from('questions').update(patch).eq('id', questionId)
     if (error) throw toError(error, 'Request failed.')
   },

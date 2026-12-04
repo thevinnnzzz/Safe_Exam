@@ -1,5 +1,5 @@
 import { useEffect } from 'react'
-import { Link, NavLink, Outlet } from 'react-router-dom'
+import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
 import { GraduationCap, History, LayoutDashboard } from 'lucide-react'
 import { useAuth } from '@/hooks/use-auth'
 import { ModeToggle } from '@/components/common/mode-toggle'
@@ -12,6 +12,10 @@ import { cn } from '@/lib/utils'
 // open a context menu / devtools are silently blocked outside the exam too.
 export function StudentLayout() {
   const { user } = useAuth()
+  const { pathname } = useLocation()
+  // Exam attempts run chromeless: no navigation, theme or logout controls while
+  // the student is inside an exam.
+  const hideHeader = pathname.startsWith('/student/exam/')
 
   useEffect(() => {
     const onContextMenu = (e: MouseEvent) => {
@@ -40,6 +44,7 @@ export function StudentLayout() {
 
   return (
     <div className="flex min-h-screen flex-col bg-muted/30">
+      {hideHeader ? null : (
       <header className="sticky top-0 z-20 flex h-14 items-center justify-between border-b bg-background/80 px-4 backdrop-blur lg:px-8">
         <div className="flex items-center gap-4">
           <Link to="/student" className="flex items-center gap-2">
@@ -93,6 +98,7 @@ export function StudentLayout() {
           <LogoutButton size="icon" iconOnly aria-label="Log out" />
         </div>
       </header>
+      )}
       <main className="flex-1 p-4 lg:p-8">
         <Outlet />
       </main>

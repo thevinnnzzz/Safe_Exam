@@ -192,9 +192,9 @@ export function useProctoring(studentExamId: string | null, { enabled, onViolati
     }
   }, [enabled, record])
 
-  // Blocking + detection of copy/paste/cut/right-click/devtools.
-  // Text selection is disabled via CSS (select-none) during the exam instead
-  // of being tracked as an event.
+  // Blocking + detection of cut/right-click/devtools.
+  // Copy and paste are allowed during an exam: they are neither blocked nor
+  // recorded, so they never count as a violation.
   useEffect(() => {
     if (!enabled) return
 
@@ -203,14 +203,6 @@ export function useProctoring(studentExamId: string | null, { enabled, onViolati
       event.stopPropagation()
     }
 
-    const onCopy = (e: ClipboardEvent) => {
-      block(e)
-      record('copy_attempt')
-    }
-    const onPaste = (e: ClipboardEvent) => {
-      block(e)
-      record('paste_attempt')
-    }
     const onCut = (e: ClipboardEvent) => {
       block(e)
       record('cut_attempt')
@@ -228,8 +220,6 @@ export function useProctoring(studentExamId: string | null, { enabled, onViolati
         key === 'f12' ||
         (e.ctrlKey && e.shiftKey && ['i', 'j', 'c'].includes(key)) ||
         (e.ctrlKey && ['u'].includes(key))
-      const isCopy = e.ctrlKey && !e.shiftKey && !e.altKey && key === 'c'
-      const isPaste = e.ctrlKey && !e.shiftKey && !e.altKey && key === 'v'
       const isCut = e.ctrlKey && !e.shiftKey && !e.altKey && key === 'x'
       const isRefresh = key === 'f5' || (e.ctrlKey && !e.altKey && key === 'r')
       const isBackForward = (e.altKey && (key === 'arrowleft' || key === 'arrowright')) || (!inField && key === 'backspace')
@@ -239,15 +229,25 @@ export function useProctoring(studentExamId: string | null, { enabled, onViolati
       const isZoom = e.ctrlKey && ['=', '+', '-', '0'].includes(key)
       const isNewTab = e.ctrlKey && ['t', 'n', 'w'].includes(key)
 
+      // Remaining non-alphabet keys. Function keys and the keys listed in the
+      // recommended restrictions are cancelled here; keys the browser reserves
+      // for its own UI (Ctrl+W / Ctrl+T / Ctrl+N, Ctrl+Tab) or the OS owns
+      // (Alt+Tab, Alt+F4, Windows+D, Windows+Tab) cannot be cancelled by a web
+      // page — they are counted if the keydown reaches us and otherwise caught
+      // by the window blur / tab switch / fullscreen monitors.
+      const isHelpKey = key === 'f1'
+      const isRenameKey = key === 'f2'
+      const isAddressBarKey = key === 'f6'
+      const isFullscreenKey = key === 'f11'
+      const isPrintScreenKey = key === 'printscreen' || e.code === 'PrintScreen'
+      const isInsertKey = key === 'insert' && !e.ctrlKey && !e.shiftKey && !e.altKey
+      const isSelectAll = e.ctrlKey && !e.shiftKey && !e.altKey && key === 'a'
+      const isTabSwitch = e.ctrlKey && key === 'tab'
+      const isJumpKey = !inField && (key === 'home' || key === 'end')
+
       if (isDevtoolsShortcut) {
         e.preventDefault()
         record('devtools')
-      } else if (isCopy) {
-        e.preventDefault()
-        record('copy_attempt')
-      } else if (isPaste) {
-        e.preventDefault()
-        record('paste_attempt')
       } else if (isCut) {
         e.preventDefault()
         record('cut_attempt')
@@ -272,18 +272,35 @@ export function useProctoring(studentExamId: string | null, { enabled, onViolati
       } else if (isNewTab) {
         e.preventDefault()
         record('new_tab', { keys: `Ctrl+${key === 'w' ? 'W' : key.toUpperCase()}` })
+      } else if (isSelectAll) {
+        e.preventDefault()
+        record('warning', { keys: 'Ctrl+A', blocked: true })
+      } else if (isTabSwitch) {
+        e.preventDefault()
+        record('tab_switch', { keys: 'Ctrl+Tab', blocked: true })
+      } else if (isHelpKey || isRenameKey || isAddressBarKey) {
+        e.preventDefault()
+        record('warning', { keys: key.toUpperCase(), blocked: true })
+      } else if (isFullscreenKey) {
+        // Browsers ignore this in practice; the fullscreenchange listener logs
+        // the exit either way.
+        e.preventDefault()
+      } else if (isPrintScreenKey) {
+        e.preventDefault()
+        record('warning', { keys: 'Print Screen', blocked: true })
+      } else if (isInsertKey) {
+        e.preventDefault()
+        record('warning', { keys: 'Insert', blocked: true })
+      } else if (isJumpKey) {
+        e.preventDefault()
       }
     }
 
-    document.addEventListener('copy', onCopy, true)
-    document.addEventListener('paste', onPaste, true)
     document.addEventListener('cut', onCut, true)
     document.addEventListener('contextmenu', onContextMenu, true)
     document.addEventListener('keydown', onKeyDown, true)
 
     return () => {
-      document.removeEventListener('copy', onCopy, true)
-      document.removeEventListener('paste', onPaste, true)
       document.removeEventListener('cut', onCut, true)
       document.removeEventListener('contextmenu', onContextMenu, true)
       document.removeEventListener('keydown', onKeyDown, true)

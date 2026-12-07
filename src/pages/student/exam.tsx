@@ -40,7 +40,7 @@ import { ViolationModal } from '@/components/features/student/violation-modal'
 type Phase = 'loading' | 'instructions' | 'starting' | 'taking' | 'locked' | 'submitting'
 type SaveStatus = 'idle' | 'saving' | 'saved' | 'error'
 
-const violationEvents = new Set(['fullscreen_exit', 'copy_attempt', 'paste_attempt', 'cut_attempt', 'devtools'])
+const violationEvents = new Set(['fullscreen_exit', 'cut_attempt', 'devtools'])
 
 export function StudentExamPage() {
   const { examId } = useParams<{ examId: string }>()

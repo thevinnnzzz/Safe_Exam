@@ -2,7 +2,14 @@ export type Role = 'student' | 'teacher'
 
 export type Difficulty = 'easy' | 'medium' | 'hard'
 
-export type QuestionType = 'multiple_choice' | 'essay'
+export type QuestionType = 'multiple_choice' | 'essay' | 'programming'
+
+/** One stdin / expected-output pair of a programming question. */
+export interface QuestionTestCase {
+  stdin: string
+  expected_output: string
+  is_sample: boolean
+}
 
 export type GradingStatus = 'complete' | 'pending'
 
@@ -72,6 +79,9 @@ export interface Question {
   max_words: number | null
   essay_keywords: string[]
   essay_autograde: boolean
+  programming_language?: string | null
+  starter_code?: string | null
+  test_cases?: QuestionTestCase[]
   choices?: Choice[]
 }
 
@@ -231,7 +241,31 @@ export interface ExamQuestionPublic {
   rubric: string | null
   min_words: number
   max_words: number | null
+  programming_language?: string | null
+  starter_code?: string | null
+  sample_tests?: { stdin: string; expected_output: string }[]
   choices: PublicChoice[]
+}
+
+/** Result of running a programming answer on the cloud runner. */
+export interface CodeRunTestResult {
+  hidden: boolean
+  verdict: string
+  output: string | null
+  error: string | null
+  expected_output: string | null
+  stdin: string | null
+}
+
+export interface CodeRunResult {
+  mode: 'sample' | 'grade'
+  language: string
+  verdict: string
+  passed: number
+  total: number
+  earned: number
+  points: number
+  tests: CodeRunTestResult[]
 }
 
 /** Essay word-count helper shared by student + teacher UIs. */

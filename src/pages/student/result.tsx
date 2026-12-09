@@ -28,7 +28,7 @@ interface ResultAnswer {
   category: string | null
   points: number
   explanation: string | null
-  question_type?: 'multiple_choice' | 'essay'
+  question_type?: 'multiple_choice' | 'essay' | 'programming'
   choice_id: string | null
   answer_text: string | null
   feedback: string | null
@@ -106,9 +106,10 @@ export function StudentResultPage() {
   const showScore = exam.show_score_after
   const revealAnswers = exam.allow_review
   const gradingPending = student_exam.grading_status === 'pending'
-  const pendingEssays = answers.filter((a) => (a.question_type ?? 'multiple_choice') === 'essay' && a.points_earned === null).length
+  const isOpenType = (t?: string) => t === 'essay' || t === 'programming'
+  const pendingEssays = answers.filter((a) => isOpenType(a.question_type) && a.points_earned === null).length
   const autoGradedEssays = answers.filter(
-    (a) => (a.question_type ?? 'multiple_choice') === 'essay' && a.auto_graded && a.points_earned !== null,
+    (a) => isOpenType(a.question_type) && a.auto_graded && a.points_earned !== null,
   )
 
   return (
@@ -195,8 +196,10 @@ export function StudentResultPage() {
             {answers.map((answer, idx) => {
               const isOpen = expanded === answer.question_id
               const isEssay = (answer.question_type ?? 'multiple_choice') === 'essay'
+              const isProgramming = answer.question_type === 'programming'
+              const isOpenAnswer = isEssay || isProgramming
               const answeredCorrectly = answer.is_correct === true
-              const essayPending = isEssay && answer.points_earned === null
+              const essayPending = isOpenAnswer && answer.points_earned === null
 
               return (
                 <div key={answer.question_id} className="rounded-lg border">
@@ -205,7 +208,7 @@ export function StudentResultPage() {
                     onClick={() => setExpanded(isOpen ? null : answer.question_id)}
                     className="flex w-full items-center gap-3 px-4 py-3 text-left"
                   >
-                    {isEssay ? (
+                    {isOpenAnswer ? (
                       essayPending ? (
                         <Clock3 className="h-5 w-5 shrink-0 text-amber-500" />
                       ) : (
@@ -221,22 +224,28 @@ export function StudentResultPage() {
                         {idx + 1}. {answer.content}
                       </p>
                       <p className="mt-0.5 text-xs text-muted-foreground">
-                        {answer.points} pt · {isEssay ? <span className="font-medium">Essay</span> : null}{' '}
-                        {isEssay
+                        {answer.points} pt · {isOpenAnswer ? <span className="font-medium">{isEssay ? 'Essay' : 'Programming'}</span> : null}{' '}
+                        {isOpenAnswer
                           ? essayPending
                             ? 'Awaiting grading'
                             : `Graded: ${answer.points_earned}/${answer.points}${answer.auto_graded ? ' (auto)' : ''}`
                           : answeredCorrectly ? 'Correct' : answer.choice_id ? 'Incorrect' : 'Unanswered'}
-                        {!isEssay && typeof answer.points_earned === 'number' ? ` · ${answer.points_earned}/${answer.points} pts` : ''}
+                        {!isOpenAnswer && typeof answer.points_earned === 'number' ? ` · ${answer.points_earned}/${answer.points} pts` : ''}
                       </p>
                     </div>
                     {isOpen ? <ChevronUp className="h-4 w-4 shrink-0" /> : <ChevronDown className="h-4 w-4 shrink-0" />}
                   </button>
                   {isOpen ? (
                     <div className="space-y-2 border-t px-4 py-3">
-                      {isEssay ? (
+                      {isOpenAnswer ? (
                         <>
-                          <div className="rounded-md border bg-muted/40 px-3 py-2 text-sm whitespace-pre-line">
+                          <div
+                            className={
+                              isProgramming
+                                ? 'max-h-72 overflow-auto rounded-md border bg-muted/40 px-3 py-2 font-mono text-xs whitespace-pre'
+                                : 'rounded-md border bg-muted/40 px-3 py-2 text-sm whitespace-pre-line'
+                            }
+                          >
                             {answer.answer_text || <span className="text-muted-foreground">No answer submitted.</span>}
                           </div>
                           {essayPending ? (

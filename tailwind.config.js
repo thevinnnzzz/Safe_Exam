@@ -81,6 +81,27 @@ const config = {
           '33%': { transform: 'translate(30px, -40px) scale(1.08)' },
           '66%': { transform: 'translate(-20px, 25px) scale(0.95)' },
         },
+        'test-pass': {
+          '0%': { opacity: '0', transform: 'scale(0.96) translateY(-2px)' },
+          '60%': { opacity: '1', transform: 'scale(1.01)' },
+          '100%': { opacity: '1', transform: 'scale(1) translateY(0)' },
+        },
+        'test-fail': {
+          '0%, 100%': { transform: 'translateX(0)' },
+          '15%': { transform: 'translateX(-4px)' },
+          '30%': { transform: 'translateX(4px)' },
+          '45%': { transform: 'translateX(-3px)' },
+          '60%': { transform: 'translateX(3px)' },
+          '80%': { transform: 'translateX(-1px)' },
+        },
+        'slide-in': {
+          from: { opacity: '0', transform: 'translateY(6px)' },
+          to: { opacity: '1', transform: 'translateY(0)' },
+        },
+        progress: {
+          '0%': { transform: 'translateX(-100%)' },
+          '100%': { transform: 'translateX(400%)' },
+        },
       },
       animation: {
         'accordion-down': 'accordion-down 0.2s ease-out',
@@ -88,6 +109,10 @@ const config = {
         'fade-in': 'fade-in 0.25s ease-out',
         float: 'float 6s ease-in-out infinite',
         'float-soft': 'float-soft 18s ease-in-out infinite',
+        'test-pass': 'test-pass 0.35s ease-out',
+        'test-fail': 'test-fail 0.4s ease-in-out',
+        'slide-in': 'slide-in 0.25s ease-out',
+        progress: 'progress 1.1s ease-in-out infinite',
       },
       fontFamily: {
         sans: [

@@ -35,10 +35,11 @@ interface ReviewAnswer {
   category: string | null
   points: number
   explanation: string | null
-  question_type?: 'multiple_choice' | 'essay'
+  question_type?: 'multiple_choice' | 'essay' | 'programming'
   model_answer?: string | null
   essay_keywords?: string[]
   essay_autograde?: boolean
+  programming_language?: string | null
   choice_id: string | null
   answer_text: string | null
   feedback: string | null
@@ -140,7 +141,9 @@ export function TeacherResultDetailPage() {
   const answered = answers.filter((a) => a.choice_id || (a.answer_text ?? '').trim()).length
   const correct = answers.filter((a) => a.is_correct).length
   const pendingEssays = answers.filter(
-    (a) => (a.question_type ?? 'multiple_choice') === 'essay' && a.points_earned === null,
+    (a) =>
+      ((a.question_type ?? 'multiple_choice') === 'essay' || a.question_type === 'programming') &&
+      a.points_earned === null,
   )
   const incidents = risk
     ? risk.tab_switches + risk.fullscreen_exits + risk.copy_attempts + risk.paste_attempts + risk.cut_attempts + risk.devtools_attempts + risk.idle_events
@@ -242,13 +245,15 @@ export function TeacherResultDetailPage() {
             </CardHeader>
             <CardContent className="space-y-3">
               {answers.map((answer, idx) => {
-                const isOpen = expanded === answer.question_id || (answer.question_type ?? 'multiple_choice') === 'essay'
                 const isEssay = (answer.question_type ?? 'multiple_choice') === 'essay'
+                const isProgramming = answer.question_type === 'programming'
+                const isOpenAnswer = isEssay || isProgramming
+                const isOpen = expanded === answer.question_id || isOpenAnswer
 
                 return (
                   <div key={answer.question_id} className="rounded-lg border">
                     <button type="button" onClick={() => setExpanded(isOpen ? null : answer.question_id)} className="flex w-full items-center gap-3 px-4 py-3 text-left">
-                      {isEssay ? (
+                      {isOpenAnswer ? (
                         answer.points_earned === null ? (
                           <Clock3 className="h-5 w-5 shrink-0 text-amber-500" />
                         ) : (
@@ -265,9 +270,9 @@ export function TeacherResultDetailPage() {
                         </p>
                         <p className="mt-0.5 text-xs text-muted-foreground">
                           {answer.points} pts ·{' '}
-                          {isEssay ? (
+                          {isOpenAnswer ? (
                             <>
-                              <span className="font-medium">Essay</span> ·{' '}
+                              <span className="font-medium">{isEssay ? 'Essay' : 'Programming'}</span> ·{' '}
                               {answer.points_earned === null
                                 ? 'Needs grading'
                                 : `${answer.points_earned}/${answer.points}${answer.auto_graded ? ' (auto)' : ''}`}
@@ -275,16 +280,16 @@ export function TeacherResultDetailPage() {
                           ) : (
                             <>{answer.choice_id ? (answer.is_correct ? 'Correct' : 'Incorrect') : 'Unanswered'}</>
                           )}
-                          {!isEssay && answer.points_earned !== null ? ` · ${answer.points_earned}/${answer.points}` : ''}
+                          {!isOpenAnswer && answer.points_earned !== null ? ` · ${answer.points_earned}/${answer.points}` : ''}
                           {answer.time_spent_seconds > 0 ? ` · ${Math.round(answer.time_spent_seconds / 60)} min spent` : ''}
                         </p>
                       </div>
-                      <Badge variant={isEssay ? 'info' : 'secondary'}>{isEssay ? 'Essay' : 'MCQ'}</Badge>
+                      <Badge variant={isOpenAnswer ? 'info' : 'secondary'}>{isEssay ? 'Essay' : isProgramming ? 'Program' : 'MCQ'}</Badge>
                       {isOpen ? <ChevronUp className="h-4 w-4 shrink-0" /> : <ChevronDown className="h-4 w-4 shrink-0" />}
                     </button>
                     {isOpen ? (
                       <div className="space-y-2 border-t px-4 py-3">
-                        {isEssay ? (
+                        {isOpenAnswer ? (
                           <EssayGradingBlock
                             answer={answer}
                             saving={gradeMutation.isPending}
@@ -408,11 +413,17 @@ function EssayGradingBlock({
 
   return (
     <div className="space-y-2">
-      <div className="rounded-md border bg-muted/40 px-3 py-2 text-sm whitespace-pre-line">
+      <div
+        className={
+          answer.question_type === 'programming'
+            ? 'max-h-80 overflow-auto rounded-md border bg-muted/40 px-3 py-2 font-mono text-xs whitespace-pre'
+            : 'rounded-md border bg-muted/40 px-3 py-2 text-sm whitespace-pre-line'
+        }
+      >
         {answer.answer_text || <span className="text-muted-foreground">No answer submitted.</span>}
       </div>
       <p className="text-xs text-muted-foreground">
-        {words} word{words === 1 ? '' : 's'}
+        {answer.question_type === 'programming' ? `${answer.programming_language ?? 'code'} · ` : `${words} word${words === 1 ? '' : 's'}`}
         {answer.graded_at ? ` · graded ${formatDateTime(answer.graded_at)}` : ' · not graded yet'}
         {answer.auto_graded && answer.points_earned !== null ? ' · auto-graded (you can override below)' : ''}
       </p>
@@ -422,12 +433,12 @@ function EssayGradingBlock({
           {answer.model_answer}
         </p>
       ) : null}
-      {(answer.essay_keywords ?? []).length > 0 ? (
+      {answer.question_type !== 'programming' && (answer.essay_keywords ?? []).length > 0 ? (
         <div className="rounded-md border border-dashed px-3 py-2 text-sm">
           <span className="font-medium">Keywords (auto-graded from these): </span>
           {(answer.essay_keywords ?? []).join('; ')}
         </div>
-      ) : answer.points_earned === null ? (
+      ) : answer.question_type !== 'programming' && answer.points_earned === null ? (
         <p className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:bg-amber-500/10 dark:text-amber-300">
           This question has no keywords, so it cannot be auto-graded — add keywords in the question bank, then click “Run auto-grade”, or grade it manually below.
         </p>

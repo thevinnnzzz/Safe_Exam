@@ -1,11 +1,13 @@
-import { getStoredUser, getSupabase } from '@/lib/supabase'
+import { getStoredUser, getSupabase, getToken } from '@/lib/supabase'
 import { downloadCSV, downloadText } from '@/lib/utils'
 import type {
   ActivityLog,
+  CodeRunResult,
   Course,
   Exam,
   ExamQuestionPublic,
   QuestionBank,
+  QuestionTestCase,
   RiskScore,
   StudentAnswer,
   StudentExam,
@@ -159,6 +161,33 @@ export const studentApi = {
       p_answers: answers,
       p_time_used: timeUsed,
     })
+  },
+
+  /**
+   * Run a programming answer on the cloud code runner.
+   * mode 'sample' only shows the visible tests; mode 'grade' runs every test
+   * and records the verified result, which the server uses for the score.
+   */
+  async runCode(
+    studentExamId: string,
+    questionId: string,
+    source: string,
+    mode: 'sample' | 'grade',
+  ): Promise<CodeRunResult> {
+    const token = getToken()
+    const url = `${import.meta.env.VITE_SUPABASE_URL as string}/functions/v1/run-code`
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        apikey: import.meta.env.VITE_SUPABASE_ANON_KEY as string,
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify({ student_exam_id: studentExamId, question_id: questionId, source, mode }),
+    })
+    const data = (await res.json().catch(() => ({}))) as CodeRunResult & { message?: string }
+    if (!res.ok) throw new Error(data?.message ?? 'Could not run the code.')
+    return data
   },
 
   async getResult(studentExamId: string) {
@@ -470,12 +499,12 @@ export const teacherApi = {
 
   async createQuestion(
     bankId: string | null,
-    q: { content: string; difficulty: string; category: string | null; points: number; explanation: string | null; choices: { content: string; is_correct: boolean }[]; question_type?: string; model_answer?: string | null; rubric?: string | null; min_words?: number; max_words?: number | null; essay_keywords?: string[]; essay_autograde?: boolean },
+    q: { content: string; difficulty: string; category: string | null; points: number; explanation: string | null; choices: { content: string; is_correct: boolean }[]; question_type?: string; model_answer?: string | null; rubric?: string | null; min_words?: number; max_words?: number | null; essay_keywords?: string[]; essay_autograde?: boolean; programming_language?: string | null; starter_code?: string | null },
   ) {
     const questionType = q.question_type ?? 'multiple_choice'
     const { data: question, error: qError } = await getSupabase()
       .from('questions')
-      .insert({ question_bank_id: bankId, teacher_id: getStoredUser()?.id, content: q.content, difficulty: q.difficulty, category: q.category, points: q.points, explanation: q.explanation, question_type: questionType, model_answer: q.model_answer ?? null, rubric: q.rubric ?? null, min_words: q.min_words ?? 0, max_words: q.max_words ?? null, essay_keywords: q.essay_keywords ?? [], essay_autograde: q.essay_autograde ?? false })
+      .insert({ question_bank_id: bankId, teacher_id: getStoredUser()?.id, content: q.content, difficulty: q.difficulty, category: q.category, points: q.points, explanation: q.explanation, question_type: questionType, model_answer: q.model_answer ?? null, rubric: q.rubric ?? null, min_words: q.min_words ?? 0, max_words: q.max_words ?? null, essay_keywords: q.essay_keywords ?? [], essay_autograde: q.essay_autograde ?? false, programming_language: q.programming_language ?? null, starter_code: q.starter_code ?? null })
       .select()
       .single()
     if (qError) throw qError
@@ -488,9 +517,14 @@ export const teacherApi = {
     return question
   },
 
-  async updateQuestion(questionId: string, patch: Partial<{ content: string; difficulty: string; category: string | null; points: number; explanation: string | null; question_type: string; model_answer: string | null; rubric: string | null; min_words: number; max_words: number | null; essay_keywords: string[]; essay_autograde: boolean }>) {
+  async updateQuestion(questionId: string, patch: Partial<{ content: string; difficulty: string; category: string | null; points: number; explanation: string | null; question_type: string; model_answer: string | null; rubric: string | null; min_words: number; max_words: number | null; essay_keywords: string[]; essay_autograde: boolean; programming_language: string | null; starter_code: string | null }>) {
     const { error } = await getSupabase().from('questions').update(patch).eq('id', questionId)
     if (error) throw toError(error, 'Request failed.')
+  },
+
+  /** Replace the test cases of a programming question (teacher only). */
+  async setQuestionTests(questionId: string, tests: QuestionTestCase[]) {
+    await rpc('fn_set_question_tests', { p_question_id: questionId, p_tests: tests })
   },
 
   async replaceChoices(questionId: string, choices: { content: string; is_correct: boolean }[]) {

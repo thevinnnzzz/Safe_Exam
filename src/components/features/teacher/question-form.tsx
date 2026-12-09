@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
@@ -14,7 +14,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 
 const questionSchema = z
   .object({
-    question_type: z.enum(['multiple_choice', 'essay']),
+    question_type: z.enum(['multiple_choice', 'essay', 'programming']),
     content: z.string().min(5, 'Question must be at least 5 characters.'),
     difficulty: z.enum(['easy', 'medium', 'hard']),
     category: z.string().optional(),
@@ -27,6 +27,8 @@ const questionSchema = z
     min_words: z.coerce.number().min(0).max(10000).optional(),
     max_words: z.coerce.number().min(0).max(10000).optional(),
     essay_keywords: z.string().optional(),
+    programming_language: z.enum(['python', 'java', 'cpp', 'c', 'javascript']).optional(),
+    starter_code: z.string().max(20000, 'Starter code is too long.').optional(),
   })
   .superRefine((values, ctx) => {
     if (values.question_type === 'multiple_choice') {
@@ -52,12 +54,15 @@ export interface QuestionFormData {
   category: string | null
   points: number
   explanation: string | null
-  question_type: 'multiple_choice' | 'essay'
+  question_type: 'multiple_choice' | 'essay' | 'programming'
   model_answer: string | null
   rubric: string | null
   min_words: number
   max_words: number | null
   essay_keywords: string[]
+  programming_language?: string | null
+  starter_code?: string | null
+  test_cases?: { stdin: string; expected_output: string; is_sample: boolean }[]
   choices: { content: string; is_correct: boolean }[]
 }
 
@@ -71,6 +76,7 @@ interface QuestionFormDialogProps {
 
 export function QuestionFormDialog({ open, onOpenChange, bankId, initial, onSaved }: QuestionFormDialogProps) {
   const editing = Boolean(initial?.id)
+  const [tests, setTests] = useState<{ stdin: string; expected_output: string; is_sample: boolean }[]>([])
 
   const {
     register,
@@ -95,6 +101,8 @@ export function QuestionFormDialog({ open, onOpenChange, bankId, initial, onSave
       min_words: 0,
       max_words: 0,
       essay_keywords: '',
+      programming_language: 'python',
+      starter_code: '',
     },
   })
 
@@ -114,7 +122,10 @@ export function QuestionFormDialog({ open, onOpenChange, bankId, initial, onSave
         min_words: initial?.min_words ?? 0,
         max_words: initial?.max_words ?? 0,
         essay_keywords: (initial?.essay_keywords ?? []).join('\n'),
+        programming_language: (initial?.programming_language as 'python' | 'java' | 'cpp' | 'c' | 'javascript' | null) ?? 'python',
+        starter_code: initial?.starter_code ?? '',
       })
+      setTests((initial?.test_cases ?? []).map((t) => ({ stdin: t.stdin, expected_output: t.expected_output, is_sample: t.is_sample })))
     }
   }, [open, initial, reset])
 
@@ -123,6 +134,15 @@ export function QuestionFormDialog({ open, onOpenChange, bankId, initial, onSave
   const questionType = watch('question_type')
 
   const onSubmit = async (values: QuestionFormValues) => {
+    const isProgramming = values.question_type === 'programming'
+    if (isProgramming && tests.length === 0) {
+      toast.error('Add at least one test case for a programming question.')
+      return
+    }
+    if (isProgramming && tests.some((t) => !t.expected_output.trim())) {
+      toast.error('Every test case needs an expected output.')
+      return
+    }
     try {
       const keywords =
         values.question_type === 'essay'
@@ -140,8 +160,12 @@ export function QuestionFormDialog({ open, onOpenChange, bankId, initial, onSave
         min_words: values.question_type === 'essay' ? (values.min_words ?? 0) : 0,
         max_words: values.question_type === 'essay' && (values.max_words ?? 0) > 0 ? (values.max_words as number) : null,
         essay_keywords: keywords,
+        programming_language: isProgramming ? (values.programming_language ?? 'python') : null,
+        starter_code: isProgramming ? values.starter_code || null : null,
       }
+      let targetId: string | undefined
       if (editing && initial?.id) {
+        targetId = initial.id
         await teacherApi.updateQuestion(initial.id, base)
         if (values.question_type === 'multiple_choice') {
           const choiceObjects = values.choices.map((content, i) => ({
@@ -156,9 +180,17 @@ export function QuestionFormDialog({ open, onOpenChange, bankId, initial, onSave
           values.question_type === 'multiple_choice'
             ? values.choices.map((content, i) => ({ content, is_correct: i === values.correctIndex }))
             : []
-        await teacherApi.createQuestion(bankId, { ...base, choices: choiceObjects })
-        toast.success(values.question_type === 'essay' ? 'Essay question created' : 'Question created')
+        const created = await teacherApi.createQuestion(bankId, { ...base, choices: choiceObjects })
+        targetId = (created as { id?: string } | null)?.id
+        toast.success(
+          values.question_type === 'essay'
+            ? 'Essay question created'
+            : values.question_type === 'programming'
+              ? 'Programming question created'
+              : 'Question created',
+        )
       }
+      if (targetId) await teacherApi.setQuestionTests(targetId, isProgramming ? tests : [])
       onOpenChange(false)
       onSaved()
     } catch {
@@ -174,20 +206,23 @@ export function QuestionFormDialog({ open, onOpenChange, bankId, initial, onSave
             <DialogDescription>
               {questionType === 'essay'
                 ? 'Essay questions are answered with free text — graded manually, or automatically from keywords.'
-                : 'Multiple choice questions must have exactly four choices.'}
+                : questionType === 'programming'
+                  ? 'Students write code and run it on a cloud runner. Hidden tests score the answer at submit.'
+                  : 'Multiple choice questions must have exactly four choices.'}
             </DialogDescription>
         </DialogHeader>
 
         <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
           <div className="space-y-2">
             <Label>Question type</Label>
-            <Select value={questionType} onValueChange={(v) => setValue('question_type', v as 'multiple_choice' | 'essay')}>
+            <Select value={questionType} onValueChange={(v) => setValue('question_type', v as 'multiple_choice' | 'essay' | 'programming')}>
               <SelectTrigger>
                 <SelectValue placeholder="Type" />
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="multiple_choice">Multiple choice (auto-graded)</SelectItem>
                 <SelectItem value="essay">Essay (manual or keyword auto-grade)</SelectItem>
+                <SelectItem value="programming">Programming (auto-graded by tests)</SelectItem>
               </SelectContent>
             </Select>
           </div>
@@ -236,10 +271,29 @@ export function QuestionFormDialog({ open, onOpenChange, bankId, initial, onSave
                   </SelectContent>
                 </Select>
               </div>
-            ) : (
+            ) : questionType === 'essay' ? (
               <div className="space-y-2">
                 <Label htmlFor="q-min">Min words</Label>
                 <Input id="q-min" type="number" min={0} max={10000} {...register('min_words')} />
+              </div>
+            ) : (
+              <div className="space-y-2">
+                <Label>Language</Label>
+                <Select
+                  value={watch('programming_language') ?? 'python'}
+                  onValueChange={(v) => setValue('programming_language', v as 'python' | 'java' | 'cpp' | 'c' | 'javascript')}
+                >
+                  <SelectTrigger>
+                    <SelectValue placeholder="Language" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="python">Python</SelectItem>
+                    <SelectItem value="java">Java</SelectItem>
+                    <SelectItem value="cpp">C++</SelectItem>
+                    <SelectItem value="c">C</SelectItem>
+                    <SelectItem value="javascript">JavaScript</SelectItem>
+                  </SelectContent>
+                </Select>
               </div>
             )}
           </div>
@@ -274,7 +328,7 @@ export function QuestionFormDialog({ open, onOpenChange, bankId, initial, onSave
               </div>
               {errors.choices ? <p className="text-xs text-destructive">{errors.choices.message}</p> : null}
             </div>
-          ) : (
+          ) : questionType === 'essay' ? (
             <div className="space-y-4 rounded-lg border bg-muted/30 p-3">
               <div className="space-y-2">
                 <Label htmlFor="q-rubric">Rubric / grading criteria</Label>
@@ -313,7 +367,84 @@ export function QuestionFormDialog({ open, onOpenChange, bankId, initial, onSave
                 </p>
               </div>
             </div>
-          )}
+          ) : null}
+
+          {questionType === 'programming' ? (
+            <div className="space-y-3 rounded-lg border bg-muted/30 p-3">
+              <div className="space-y-2">
+                <Label htmlFor="q-starter">Starter code (shown to students, optional)</Label>
+                <Textarea
+                  id="q-starter"
+                  rows={4}
+                  spellCheck={false}
+                  className="font-mono text-xs"
+                  placeholder="# read the input and print the answer"
+                  {...register('starter_code')}
+                />
+              </div>
+              <div className="flex items-center justify-between">
+                <Label>Test cases</Label>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setTests([...tests, { stdin: '', expected_output: '', is_sample: false }])}
+                >
+                  Add test
+                </Button>
+              </div>
+              {tests.length === 0 ? (
+                <p className="text-xs text-muted-foreground">
+                  Add at least one test. “Visible” tests are shown to students; the rest stay hidden and score the answer.
+                </p>
+              ) : null}
+              {tests.map((test, i) => (
+                <div key={i} className="space-y-2 rounded-md border bg-background p-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-semibold">Test {i + 1}</span>
+                    <div className="flex items-center gap-3">
+                      <label className="flex items-center gap-1.5 text-xs">
+                        <input
+                          type="checkbox"
+                          checked={test.is_sample}
+                          onChange={(e) =>
+                            setTests(tests.map((t, j) => (j === i ? { ...t, is_sample: e.target.checked } : t)))
+                          }
+                        />
+                        Visible to students
+                      </label>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => setTests(tests.filter((_, j) => j !== i))}
+                      >
+                        Remove
+                      </Button>
+                    </div>
+                  </div>
+                  <Textarea
+                    rows={2}
+                    spellCheck={false}
+                    className="font-mono text-xs"
+                    placeholder="Input (stdin)"
+                    value={test.stdin}
+                    onChange={(e) => setTests(tests.map((t, j) => (j === i ? { ...t, stdin: e.target.value } : t)))}
+                  />
+                  <Textarea
+                    rows={2}
+                    spellCheck={false}
+                    className="font-mono text-xs"
+                    placeholder="Expected output"
+                    value={test.expected_output}
+                    onChange={(e) =>
+                      setTests(tests.map((t, j) => (j === i ? { ...t, expected_output: e.target.value } : t)))
+                    }
+                  />
+                </div>
+              ))}
+            </div>
+          ) : null}
 
           <div className="space-y-2">
             <Label htmlFor="q-explanation">Explanation (optional)</Label>

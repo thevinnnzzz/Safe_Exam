@@ -10,6 +10,7 @@ import {
   CheckCircle2,
   ClipboardX,
   Flag,
+  LayoutGrid,
   Loader2,
   Save,
   ScrollText,
@@ -20,7 +21,7 @@ import { studentApi } from '@/api/supabase-api'
 import { useProctoring, IDLE_TIMEOUT_MS } from '@/hooks/use-proctoring'
 import { useAuth } from '@/hooks/use-auth'
 import { SESSION_TAKEN_MESSAGE, isSessionTakenError } from '@/lib/auth'
-import type { ExamQuestionPublic, RiskLevel, StudentExam } from '@/lib/types'
+import type { CodeRunResult, ExamQuestionPublic, RiskLevel, StudentExam } from '@/lib/types'
 import { countWords } from '@/lib/types'
 import { EVENT_LABELS, EVENT_POINTS, riskLevel } from '@/lib/risk'
 import { formatClock } from '@/lib/utils'
@@ -35,6 +36,7 @@ import { ConfirmDialog } from '@/components/common/confirm-dialog'
 import { RiskBadge } from '@/components/common/risk-badge'
 import { QuestionPalette } from '@/components/features/student/question-palette'
 import { AnswerOption } from '@/components/features/student/answer-option'
+import { ProgrammingWorkspace } from '@/components/features/student/programming-workspace'
 import { ViolationModal } from '@/components/features/student/violation-modal'
 
 type Phase = 'loading' | 'instructions' | 'starting' | 'taking' | 'locked' | 'submitting'
@@ -46,6 +48,17 @@ export function StudentExamPage() {
   const { examId } = useParams<{ examId: string }>()
   const navigate = useNavigate()
   const { logout } = useAuth()
+
+  // The exam runs in dark mode: force the dark theme while this page is open
+  // and restore the student's saved theme when they leave.
+  useEffect(() => {
+    const root = document.documentElement
+    const wasDark = root.classList.contains('dark')
+    root.classList.add('dark')
+    return () => {
+      if (!wasDark) root.classList.remove('dark')
+    }
+  }, [])
 
   // If another device claims this account mid-exam, sign out here immediately.
   const handleTakeover = useCallback(() => {
@@ -94,7 +107,11 @@ export function StudentExamPage() {
   const [saveStatus, setSaveStatus] = useState<SaveStatus>('idle')
   const [confirmSubmit, setConfirmSubmit] = useState(false)
   const [rubricOpen, setRubricOpen] = useState(false)
+  const [paletteOpen, setPaletteOpen] = useState(false)
   const [violation, setViolation] = useState<{ eventType: string; points: number; total: number; level: RiskLevel } | null>(null)
+  const [codeRunning, setCodeRunning] = useState<string | null>(null)
+  const [codeResult, setCodeResult] = useState<Record<string, CodeRunResult | null>>({})
+  const [codeError, setCodeError] = useState<string | null>(null)
 
   const answersRef = useRef(answers)
   const currentIndexRef = useRef(0)
@@ -281,6 +298,22 @@ export function StudentExamPage() {
     setPhase('submitting')
     try {
       await saveChainRef.current
+      // Grade programming answers first: the attempt score is taken from the
+      // verified runs that the cloud runner records, never from this browser.
+      const codeQuestions = questions.filter((q) => q.question_type === 'programming')
+      let codeFailures = 0
+      for (const q of codeQuestions) {
+        const code = (answersRef.current[q.question_id] ?? '').trim()
+        if (!code) continue
+        try {
+          await studentApi.runCode(se.id, q.question_id, code, 'grade')
+        } catch {
+          codeFailures += 1
+        }
+      }
+      if (codeFailures > 0) {
+        toast.warning('Some code answers could not be graded automatically. Your teacher will check them.')
+      }
       const elapsed = Math.min(
         Math.floor((Date.now() - startMsRef.current) / 1000),
         exam.duration_minutes * 60,
@@ -298,7 +331,7 @@ export function StudentExamPage() {
       setPhase('taking')
       toast.error('Submission failed. Please try again.')
     }
-  }, [se, exam, proctor, navigate, handleTakeover])
+  }, [se, exam, questions, proctor, navigate, handleTakeover])
 
   const handleTimeUp = useCallback(() => {
     if (submittedRef.current || !exam) return
@@ -382,6 +415,7 @@ export function StudentExamPage() {
 
   const currentQuestion = questions[currentIndex]
   const isEssay = (qid: string) => questions.find((q) => q.question_id === qid)?.question_type === 'essay'
+  const isProgramming = currentQuestion?.question_type === 'programming'
   const answeredIds = new Set(
     Object.entries(answers).filter(([k, v]) => (v ?? '').trim().length > 0 && (isEssay(k) || (v ?? '').length > 0)).map(([k]) => k),
   )
@@ -443,6 +477,27 @@ export function StudentExamPage() {
       enqueueAnswerSave(qid, null, questionTimesRef.current[qid], text)
     }, 1200)
     scheduleProgressSave()
+  }
+
+  const runSamples = async () => {
+    if (!se || !currentQuestion) return
+    const qid = currentQuestion.question_id
+    const code = answersRef.current[qid] ?? currentQuestion.starter_code ?? ''
+    if (!code.trim()) {
+      toast.error('Write some code first.')
+      return
+    }
+    setCodeRunning(qid)
+    setCodeError(null)
+    setCodeResult((prev) => ({ ...prev, [qid]: null }))
+    try {
+      const res = await studentApi.runCode(se.id, qid, code, 'sample')
+      setCodeResult((prev) => ({ ...prev, [qid]: res }))
+    } catch (err) {
+      setCodeError(err instanceof Error ? err.message : 'Could not run the code.')
+    } finally {
+      setCodeRunning(null)
+    }
   }
 
   const toggleFlag = () => {
@@ -579,7 +634,12 @@ export function StudentExamPage() {
         : ''
 
   return (
-    <div className="mx-auto max-w-6xl animate-fade-in select-none [&_input]:select-text [&_textarea]:select-text">
+    <div
+      className={cn(
+        'animate-fade-in select-none [&_input]:select-text [&_textarea]:select-text',
+        isProgramming ? 'flex flex-col lg:h-[calc(100vh-4rem)]' : 'mx-auto max-w-6xl',
+      )}
+    >
       <ViolationModal
         violation={violation}
         level={violation?.level ?? proctor.level}
@@ -606,14 +666,55 @@ export function StudentExamPage() {
           </div>
         </div>
       ) : null}
-      <div className="mb-4 flex flex-col gap-3 rounded-xl border bg-card p-4 shadow-sm lg:flex-row lg:items-center lg:justify-between">
+      <div className={cn('mb-3 flex shrink-0 flex-col gap-3 rounded-xl border bg-card shadow-sm lg:flex-row lg:items-center lg:justify-between', isProgramming ? 'px-3 py-2' : 'mb-4 p-4')}>
         <div className="min-w-0">
           <p className="truncate font-semibold">{exam.title}</p>
           <p className="text-xs text-muted-foreground">
             Question {currentIndex + 1} of {questions.length}
+            {isProgramming ? ` · ${answeredCount} answered` : ''}
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+          {isProgramming ? (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => goTo(Math.max(0, currentIndex - 1))}
+                disabled={currentIndex === 0 || phase === 'submitting'}
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Previous</span>
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => goTo(Math.min(questions.length - 1, currentIndex + 1))}
+                disabled={currentIndex === questions.length - 1 || phase === 'submitting'}
+              >
+                <span className="hidden sm:inline">Next</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={toggleFlag}
+                className={cn(
+                  flaggedSet.has(currentQuestion.question_id) &&
+                    'border-amber-400 bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300',
+                )}
+              >
+                <Flag className="h-3.5 w-3.5" />
+                <span className="hidden md:inline">
+                  {flaggedSet.has(currentQuestion.question_id) ? 'Unflag' : 'Flag'}
+                </span>
+              </Button>
+              <Button variant="outline" size="sm" onClick={() => setPaletteOpen(true)}>
+                <LayoutGrid className="h-3.5 w-3.5" />
+                <span className="hidden md:inline">Questions</span>
+              </Button>
+            </div>
+          ) : null}
           <div className={cn('flex items-center gap-2 rounded-lg border px-3 py-1.5', timerTone)}>
             <Timer className="h-4 w-4" />
             <span className="font-mono text-lg font-bold tabular-nums">{formatClock(remainingSeconds)}</span>
@@ -623,17 +724,53 @@ export function StudentExamPage() {
             <Save className={cn('h-3.5 w-3.5', saveStatus === 'saved' && 'text-emerald-500')} />
             {saveStatus === 'saving' ? 'Saving…' : saveStatus === 'saved' ? 'Saved' : saveStatus === 'error' ? 'Retrying…' : 'Ready'}
           </div>
+          {isProgramming ? (
+            <Button size="sm" onClick={() => setConfirmSubmit(true)} disabled={phase === 'submitting'}>
+              {phase === 'submitting' ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <CheckCircle2 className="h-3.5 w-3.5" />
+              )}
+              Submit exam
+            </Button>
+          ) : null}
         </div>
       </div>
 
+      {isProgramming ? (
+        <ProgrammingWorkspace
+          question={currentQuestion}
+          index={currentIndex}
+          total={questions.length}
+          language={currentQuestion.programming_language ?? 'python'}
+          value={answers[currentQuestion.question_id] ?? currentQuestion.starter_code ?? ''}
+          onChange={handleEssayChange}
+          result={codeResult[currentQuestion.question_id] ?? null}
+          running={codeRunning === currentQuestion.question_id}
+          onRun={runSamples}
+          error={codeError}
+        />
+      ) : (
       <div className="grid gap-4 lg:grid-cols-[1fr_280px]">
         <div className="min-w-0 space-y-4">
           <Card>
             <CardContent className="p-5">
               <div className="mb-4 flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <Badge variant={(currentQuestion.question_type ?? 'multiple_choice') === 'essay' ? 'info' : 'secondary'}>
-                    {(currentQuestion.question_type ?? 'multiple_choice') === 'essay' ? 'Essay' : 'Multiple choice'}
+                  <Badge
+                    variant={
+                      currentQuestion.question_type === 'essay'
+                        ? 'info'
+                        : currentQuestion.question_type === 'programming'
+                          ? 'warning'
+                          : 'secondary'
+                    }
+                  >
+                    {currentQuestion.question_type === 'essay'
+                      ? 'Essay'
+                      : currentQuestion.question_type === 'programming'
+                        ? 'Programming'
+                        : 'Multiple choice'}
                   </Badge>
                   <Badge variant={currentQuestion.difficulty === 'easy' ? 'success' : currentQuestion.difficulty === 'hard' ? 'destructive' : 'warning'}>
                     {currentQuestion.difficulty}
@@ -742,6 +879,38 @@ export function StudentExamPage() {
           </Card>
         </aside>
       </div>
+      )}
+
+      <Dialog open={paletteOpen} onOpenChange={setPaletteOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <LayoutGrid className="h-5 w-5 text-primary" />
+              Questions
+            </DialogTitle>
+            <DialogDescription>
+              {answeredCount} of {questions.length} answered. Select a question to open it.
+            </DialogDescription>
+          </DialogHeader>
+          <Progress value={progressPercent} />
+          <QuestionPalette
+            count={questions.length}
+            currentIndex={currentIndex}
+            answered={answeredIds}
+            flagged={flaggedSet}
+            questionIds={questions.map((q) => q.question_id)}
+            onSelect={(index) => {
+              goTo(index)
+              setPaletteOpen(false)
+            }}
+          />
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setPaletteOpen(false)}>
+              Close
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={rubricOpen} onOpenChange={setRubricOpen}>
         <DialogContent className="sm:max-w-lg">

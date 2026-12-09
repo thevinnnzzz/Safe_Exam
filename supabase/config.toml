@@ -2,3 +2,6 @@ project_id = "safe-exam"
 
 [functions.auth-login]
   verify_jwt = true
+
+[functions.run-code]
+  verify_jwt = true

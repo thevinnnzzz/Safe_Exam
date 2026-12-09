@@ -31,6 +31,9 @@ interface BankQuestion {
   max_words?: number | null
   essay_keywords?: string[]
   essay_autograde?: boolean
+  programming_language?: string | null
+  starter_code?: string | null
+  test_cases?: { stdin: string; expected_output: string; is_sample: boolean }[]
   choices: { id: string; content: string; is_correct: boolean; position: number }[]
 }
 
@@ -227,6 +230,9 @@ export function BankDetailPage() {
                             min_words: question.min_words ?? 0,
                             max_words: question.max_words ?? null,
                             essay_keywords: question.essay_keywords ?? [],
+                            programming_language: question.programming_language ?? null,
+                            starter_code: question.starter_code ?? null,
+                            test_cases: question.test_cases ?? [],
                             choices: question.choices.map((c) => ({ content: c.content, is_correct: c.is_correct })),
                           })
                           setFormOpen(true)

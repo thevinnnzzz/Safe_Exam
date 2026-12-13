@@ -321,6 +321,14 @@ export function StudentResultPage() {
   const { exam, student_exam, risk } = resultQuery.data
   const allAnswers = resultQuery.data.answers
   const breakdown = computeRisk(activityQuery.data ?? [])
+  const riskLevel = risk?.level ?? breakdown.level
+  const riskPoints = risk?.total_points ?? student_exam.risk_score ?? breakdown.total
+  const riskLevelText = String(riskLevel ?? '').replace(/_/g, ' ')
+  const riskTone = /high|critical/i.test(riskLevelText)
+    ? 'bg-rose-100 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300'
+    : /med|moderate/i.test(riskLevelText)
+      ? 'bg-amber-100 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300'
+      : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300'
   const riskItems = riskCountItems(breakdown, risk, HIDDEN_CLIPBOARD_EVENTS)
   const riskIncidents = riskIncidentTotal(breakdown, risk, HIDDEN_CLIPBOARD_EVENTS)
   const openRiskItem = riskItems.find((item) => item.key === openRisk)
@@ -570,6 +578,19 @@ export function StudentResultPage() {
             <p className="text-lg font-semibold">Exam Integrity</p>
             <p className="text-sm text-muted-foreground">{integritySummary}</p>
           </div>
+          <div className="flex shrink-0 items-center gap-3">
+            <div className="text-right">
+              <p className="text-xs text-muted-foreground">Risk score</p>
+              <p className="text-2xl font-bold leading-none">{riskPoints}</p>
+            </div>
+            {riskLevelText ? (
+              <span
+                className={`hidden rounded-full px-2.5 py-1 text-xs font-semibold capitalize sm:inline-flex ${riskTone}`}
+              >
+                {riskLevelText}
+              </span>
+            ) : null}
+          </div>
           {integrityOpen ? (
             <ChevronUp className="h-5 w-5 shrink-0 text-muted-foreground" />
           ) : (
@@ -699,7 +720,7 @@ export function StudentResultPage() {
                 <Input
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Find by question number or text"
+                  placeholder="Search..."
                   className="h-9 w-full rounded-full pl-9 sm:w-56 xl:w-72"
                   aria-label="Search questions"
                 />

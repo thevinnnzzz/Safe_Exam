@@ -25,6 +25,18 @@ export function formatDuration(seconds: number): string {
   return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`
 }
 
+/** Short "how long" text: 42s, 1m 5s, 1h 10m. */
+export function formatAwayTime(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) return '0s'
+  const total = Math.round(seconds)
+  const h = Math.floor(total / 3600)
+  const m = Math.floor((total % 3600) / 60)
+  const s = total % 60
+  if (h > 0) return `${h}h ${m}m`
+  if (m > 0) return s > 0 ? `${m}m ${s}s` : `${m}m`
+  return `${s}s`
+}
+
 export function formatClock(totalSeconds: number): string {
   if (totalSeconds < 0) totalSeconds = 0
   const h = Math.floor(totalSeconds / 3600)

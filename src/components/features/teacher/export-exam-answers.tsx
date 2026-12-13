@@ -46,6 +46,8 @@ const COLUMN_GROUPS: Record<string, ExportColumn[]> = {
     { key: 'passed', label: 'Passed', group: 'Scores', default: true },
     { key: 'risk_score', label: 'Risk Score', group: 'Scores', default: true },
     { key: 'risk_level', label: 'Risk Level', group: 'Scores', default: true },
+    { key: 'risk_violation_questions', label: 'Violation Questions', group: 'Scores', default: false },
+    { key: 'risk_fullscreen_away', label: 'Fullscreen Away', group: 'Scores', default: false },
   ],
   'Question Details': [
     { key: 'question_position', label: 'Question #', group: 'Question Details', default: true },

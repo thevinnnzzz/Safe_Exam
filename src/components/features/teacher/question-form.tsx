@@ -28,6 +28,7 @@ const questionSchema = z
     max_words: z.coerce.number().min(0).max(10000).optional(),
     essay_keywords: z.string().optional(),
     programming_language: z.enum(['python', 'java', 'cpp', 'c', 'javascript']).optional(),
+    title: z.string().max(120, 'Title is too long (120 characters max).').optional(),
     starter_code: z.string().max(20000, 'Starter code is too long.').optional(),
   })
   .superRefine((values, ctx) => {
@@ -55,6 +56,7 @@ export interface QuestionFormData {
   points: number
   explanation: string | null
   question_type: 'multiple_choice' | 'essay' | 'programming'
+  title?: string | null
   model_answer: string | null
   rubric: string | null
   min_words: number
@@ -102,6 +104,7 @@ export function QuestionFormDialog({ open, onOpenChange, bankId, initial, onSave
       max_words: 0,
       essay_keywords: '',
       programming_language: 'python',
+      title: '',
       starter_code: '',
     },
   })
@@ -123,6 +126,7 @@ export function QuestionFormDialog({ open, onOpenChange, bankId, initial, onSave
         max_words: initial?.max_words ?? 0,
         essay_keywords: (initial?.essay_keywords ?? []).join('\n'),
         programming_language: (initial?.programming_language as 'python' | 'java' | 'cpp' | 'c' | 'javascript' | null) ?? 'python',
+        title: initial?.title ?? '',
         starter_code: initial?.starter_code ?? '',
       })
       setTests((initial?.test_cases ?? []).map((t) => ({ stdin: t.stdin, expected_output: t.expected_output, is_sample: t.is_sample })))
@@ -155,6 +159,7 @@ export function QuestionFormDialog({ open, onOpenChange, bankId, initial, onSave
         points: values.points,
         explanation: values.explanation || null,
         question_type: values.question_type,
+        title: isProgramming ? values.title?.trim() || null : null,
         model_answer: values.question_type === 'essay' ? values.model_answer || null : null,
         rubric: values.question_type === 'essay' ? values.rubric || null : null,
         min_words: values.question_type === 'essay' ? (values.min_words ?? 0) : 0,
@@ -371,6 +376,14 @@ export function QuestionFormDialog({ open, onOpenChange, bankId, initial, onSave
 
           {questionType === 'programming' ? (
             <div className="space-y-3 rounded-lg border bg-muted/30 p-3">
+              <div className="space-y-2">
+                <Label htmlFor="q-title">Title (shown to students, optional)</Label>
+                <Input id="q-title" placeholder="e.g. Calculate Student Grades" {...register('title')} />
+                <p className="text-xs text-muted-foreground">
+                  A short name for the challenge, shown above the problem statement.
+                </p>
+                {errors.title ? <p className="text-xs text-destructive">{errors.title.message}</p> : null}
+              </div>
               <div className="space-y-2">
                 <Label htmlFor="q-starter">Starter code (shown to students, optional)</Label>
                 <Textarea

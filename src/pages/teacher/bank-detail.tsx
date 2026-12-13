@@ -18,6 +18,7 @@ import { formatDateTime } from '@/lib/utils'
 
 interface BankQuestion {
   id: string
+  title?: string | null
   content: string
   difficulty: string
   category: string | null
@@ -152,6 +153,9 @@ export function BankDetailPage() {
                         ) : null}
                         <span className="text-xs text-muted-foreground">{formatDateTime(question.created_at)}</span>
                       </div>
+                      {question.title ? (
+                        <p className="text-sm font-semibold leading-snug">{question.title}</p>
+                      ) : null}
                       <p className="font-medium leading-snug">{question.content}</p>
                       {isEssay ? (
                         <div className="mt-3 rounded-md border border-dashed p-3 text-sm text-muted-foreground">
@@ -224,7 +228,8 @@ export function BankDetailPage() {
                             category: question.category,
                             points: question.points,
                             explanation: question.explanation,
-                            question_type: (question.question_type ?? 'multiple_choice') as 'multiple_choice' | 'essay',
+                            question_type: (question.question_type ?? 'multiple_choice') as 'multiple_choice' | 'essay' | 'programming',
+                            title: question.title ?? null,
                             model_answer: question.model_answer ?? null,
                             rubric: question.rubric ?? null,
                             min_words: question.min_words ?? 0,

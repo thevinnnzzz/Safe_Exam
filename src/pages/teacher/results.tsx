@@ -5,7 +5,7 @@ import { ArrowDown, ArrowLeft, ArrowUp, ArrowUpDown, Download, FileBarChart, Fil
 import { toast } from 'sonner'
 import { getSupabase, getToken } from '@/lib/supabase'
 import { teacherApi } from '@/api/supabase-api'
-import { EVENT_LABELS, riskLevel } from '@/lib/risk'
+import { EVENT_LABELS, riskLevel, fullscreenAwayLabel } from '@/lib/risk'
 import { cn, downloadCSV, formatClock, formatDateTime } from '@/lib/utils'
 import { PageHeader } from '@/components/common/page-header'
 import { PageLoader } from '@/components/common/page-loader'
@@ -760,6 +760,8 @@ function RiskDetailDialog({
                         <div className="min-w-0 flex-1">
                           <p className="text-xs font-medium">
                             {EVENT_LABELS[log.event_type as keyof typeof EVENT_LABELS] ?? log.event_type}
+                            {log.meta?.question_index != null ? ` · Q${Number(log.meta.question_index) + 1}` : ''}
+                            {fullscreenAwayLabel(log.meta) ? ` · ${fullscreenAwayLabel(log.meta)}` : ''}
                           </p>
                           <p className="text-[11px] text-muted-foreground">{formatDateTime(log.created_at)}</p>
                         </div>

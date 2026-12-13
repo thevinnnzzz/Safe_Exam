@@ -8,8 +8,9 @@
 //   supabase secrets set ONLINECOMPILER_API_KEY=your-key
 //   supabase functions deploy run-code
 //
-// Body: { student_exam_id, question_id, source, mode: "sample" | "grade" }
-//   sample -> runs the visible tests only, shows their output, saves nothing
+// Body: { student_exam_id, question_id, source, mode: "run" | "sample" | "grade", stdin? }
+//   run    -> runs the code once with the student's own stdin, saves nothing
+//   sample -> checks every test, hides hidden details, saves nothing
 //   grade  -> runs every test (samples + hidden), stores the verdict in code_runs
 import { createClient } from 'npm:@supabase/supabase-js@^2.45.0'
 
@@ -31,6 +32,7 @@ const COMPILERS: Record<string, string> = {
 }
 
 const MAX_SOURCE = 100_000
+const MAX_STDIN = 20_000
 const MAX_TESTS = 20
 
 const corsHeaders = {
@@ -98,10 +100,45 @@ async function verifyAppToken(token: string): Promise<string | null> {
 
 interface RunnerTest {
   verdict?: string
+  status?: string
   hidden?: boolean
   output?: string
   error?: string
   time?: string
+}
+
+interface RunnerResult {
+  verdict?: string
+  passed?: number
+  total?: number
+  tests?: RunnerTest[]
+}
+
+/** Calls the cloud runner once and parses its answer. */
+async function callRunner(
+  compiler: string,
+  code: string,
+  tests: { input: string; expected_output: string; hidden: boolean }[],
+): Promise<{ runner?: RunnerResult; error?: string; status?: number }> {
+  const response = await fetch(RUNNER_URL, {
+    method: 'POST',
+    headers: {
+      Authorization: runnerKey,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ compiler, code, tests }),
+  })
+
+  const text = await response.text()
+  if (!response.ok) {
+    console.error('run-code: runner error', response.status, text.slice(0, 500))
+    return { error: 'The code runner is busy or unavailable. Try again in a moment.', status: 502 }
+  }
+  try {
+    return { runner: JSON.parse(text) as RunnerResult }
+  } catch {
+    return { error: 'The code runner returned an unexpected answer.', status: 502 }
+  }
 }
 
 Deno.serve(async (req) => {
@@ -128,13 +165,17 @@ Deno.serve(async (req) => {
     const studentExamId = String(body.student_exam_id ?? '')
     const questionId = String(body.question_id ?? '')
     const source = typeof body.source === 'string' ? body.source : ''
-    const mode = body.mode === 'sample' ? 'sample' : 'grade'
+    const stdin = typeof body.stdin === 'string' ? body.stdin : ''
+    const mode = body.mode === 'sample' ? 'sample' : body.mode === 'run' ? 'run' : 'grade'
 
     if (!studentExamId || !questionId || !source.trim()) {
       return json({ message: 'Code is empty.' }, 400)
     }
     if (source.length > MAX_SOURCE) {
       return json({ message: 'Code is too long.' }, 413)
+    }
+    if (stdin.length > MAX_STDIN) {
+      return json({ message: 'The custom input is too long.' }, 413)
     }
 
     const admin = createClient(supabaseUrl, serviceKey)
@@ -168,6 +209,38 @@ Deno.serve(async (req) => {
       return json({ message: `Language "${language}" is not supported.` }, 400)
     }
 
+    // mode "run": one execution with the student's own stdin. No test cases,
+    // no score, nothing stored.
+    if (mode === 'run') {
+      const run = await callRunner(compiler, source, [
+        { input: stdin, expected_output: '', hidden: false },
+      ])
+      if (!run.runner) return json({ message: run.error }, run.status ?? 502)
+
+      const first = run.runner.tests?.[0]
+      return json({
+        mode,
+        language,
+        verdict: first?.verdict ?? run.runner.verdict ?? 'unknown',
+        passed: 0,
+        total: 0,
+        earned: 0,
+        points: Number(question.points ?? 0),
+        tests: [
+          {
+            hidden: false,
+            verdict: first?.verdict ?? 'unknown',
+            status: first?.status ?? null,
+            output: first?.output ?? '',
+            error: first?.error ?? '',
+            time: first?.time ?? null,
+            expected_output: null,
+            stdin,
+          },
+        ],
+      })
+    }
+
     const { data: testRows, error: testError } = await admin
       .from('question_test_cases')
       .select('stdin, expected_output, is_sample, position')
@@ -176,61 +249,47 @@ Deno.serve(async (req) => {
 
     if (testError) return json({ message: 'Could not load test cases.' }, 500)
 
-    const allTests = (testRows ?? []).slice(0, MAX_TESTS)
-    const tests = mode === 'sample' ? allTests.filter((t) => t.is_sample) : allTests
+    // Both 'sample' (check) and 'grade' run every test case. Only the details
+    // differ: hidden tests keep their verdict but never their output.
+    const tests = (testRows ?? []).slice(0, MAX_TESTS)
 
     if (tests.length === 0) {
-      return json({ message: mode === 'sample' ? 'No sample test for this question.' : 'No tests configured for this question.' }, 400)
+      return json({ message: 'No tests configured for this question.' }, 400)
     }
 
-    const runnerResponse = await fetch(RUNNER_URL, {
-      method: 'POST',
-      headers: {
-        Authorization: runnerKey,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        compiler,
-        code: source,
-        tests: tests.map((t) => ({
-          input: t.stdin ?? '',
-          expected_output: t.expected_output ?? '',
-          hidden: mode === 'grade' ? !t.is_sample : false,
-        })),
-      }),
-    })
-
-    const runnerText = await runnerResponse.text()
-    if (!runnerResponse.ok) {
-      console.error('run-code: runner error', runnerResponse.status, runnerText.slice(0, 500))
-      return json({ message: 'The code runner is busy or unavailable. Try again in a moment.' }, 502)
-    }
-
-    let runner: {
-      verdict?: string
-      passed?: number
-      total?: number
-      tests?: RunnerTest[]
-    }
-    try {
-      runner = JSON.parse(runnerText)
-    } catch {
-      return json({ message: 'The code runner returned an unexpected answer.' }, 502)
-    }
+    const run = await callRunner(
+      compiler,
+      source,
+      tests.map((t) => ({
+        input: t.stdin ?? '',
+        expected_output: t.expected_output ?? '',
+        hidden: !t.is_sample,
+      })),
+    )
+    if (!run.runner) return json({ message: run.error }, run.status ?? 502)
+    const runner = run.runner
 
     const passed = Number(runner.passed ?? 0)
     const total = Number(runner.total ?? tests.length)
     const points = Number(question.points ?? 0)
     const earned = total > 0 ? Math.round(((points * passed) / total) * 100) / 100 : 0
 
-    const detail = (runner.tests ?? []).map((t, i) => ({
-      hidden: Boolean(t.hidden),
-      verdict: t.verdict ?? 'unknown',
-      output: t.hidden ? null : (t.output ?? ''),
-      error: t.hidden ? null : (t.error ?? ''),
-      expected_output: t.hidden ? null : (tests[i]?.expected_output ?? ''),
-      stdin: t.hidden ? null : (tests[i]?.stdin ?? ''),
-    }))
+    // Hidden tests are decided here, never from the runner's echo, so their
+    // expected output and program output can never reach the browser.
+    const detail = (runner.tests ?? []).map((t, i) => {
+      const test = tests[i]
+      const isHidden = test ? !test.is_sample : Boolean(t.hidden)
+      return {
+        hidden: isHidden,
+        verdict: t.verdict ?? 'unknown',
+        status: t.status ?? null,
+        time: t.time ?? null,
+        output: isHidden ? null : (t.output ?? ''),
+        error: isHidden ? null : (t.error ?? ''),
+        expected_output: isHidden ? null : (test?.expected_output ?? ''),
+        stdin: isHidden ? null : (test?.stdin ?? ''),
+      }
+    })
 
     if (mode === 'grade') {
       const { error: insertError } = await admin.from('code_runs').insert({

@@ -22,7 +22,7 @@ import {
 } from 'lucide-react'
 import { getSupabase } from '@/lib/supabase'
 import { teacherApi } from '@/api/supabase-api'
-import { riskLevel, EVENT_LABELS } from '@/lib/risk'
+import { riskLevel, EVENT_LABELS, fullscreenAwayLabel } from '@/lib/risk'
 import { PageHeader } from '@/components/common/page-header'
 import { PageLoader } from '@/components/common/page-loader'
 import { StatCard } from '@/components/common/stat-card'
@@ -654,6 +654,9 @@ export function TeacherDashboardPage() {
                     <p className="truncate text-sm">
                       <span className="font-medium">{log.student?.full_name ?? 'Student'}</span>
                       <span className="text-muted-foreground"> · {EVENT_LABELS[log.event_type as keyof typeof EVENT_LABELS] ?? log.event_type}</span>
+                      {fullscreenAwayLabel(log.meta) ? (
+                        <span className="text-muted-foreground"> · {fullscreenAwayLabel(log.meta)}</span>
+                      ) : null}
                     </p>
                     <p className="truncate text-xs text-muted-foreground">
                       {log.exam?.title ?? 'Exam'} · {formatDateTime(log.created_at)}

@@ -37,7 +37,10 @@ export function ViolationModal({ violation, level, totalPoints, open, onAcknowle
 
   return (
     <Dialog open={open} onOpenChange={(isOpen) => !isOpen && onAcknowledge()}>
-      <DialogContent className="border-0 bg-transparent p-0 shadow-none sm:max-w-md [&>button]:hidden">
+      {/* The electric border draws outside the card, so the dialog keeps room
+          around it. Overflow is clipped instead of scrolled, which removes the
+          scrollbars that the canvas used to create on every exam type. */}
+      <DialogContent className="max-h-[90vh] !overflow-hidden border-0 bg-transparent p-6 shadow-none sm:max-w-md [&>button]:hidden">
         <ElectricBorder color={LEVEL_COLORS[level]} speed={1.4} chaos={0.16} thickness={2} style={{ borderRadius: 16 }}>
           <div className="rounded-2xl border bg-card p-6 text-center shadow-2xl">
             <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-destructive/10">

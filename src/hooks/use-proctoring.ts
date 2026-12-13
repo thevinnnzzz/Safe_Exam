@@ -58,6 +58,8 @@ interface PendingEvent {
 interface UseProctoringOptions {
   enabled: boolean
   onViolation?: (eventType: string) => void
+  /** Current question, so each recorded violation can carry its number. */
+  contextRef?: React.RefObject<{ index: number; questionId?: string } | null>
 }
 
 const initialCounts: RiskCounts = {
@@ -78,7 +80,7 @@ const initialCounts: RiskCounts = {
   idle_seconds: 0,
 }
 
-export function useProctoring(studentExamId: string | null, { enabled, onViolation }: UseProctoringOptions) {
+export function useProctoring(studentExamId: string | null, { enabled, onViolation, contextRef }: UseProctoringOptions) {
   const queueRef = useRef<PendingEvent[]>([])
   const flushingRef = useRef(false)
   const lastActivityRef = useRef(Date.now())
@@ -148,6 +150,12 @@ export function useProctoring(studentExamId: string | null, { enabled, onViolati
       if (!enabled || !studentExamId) return
 
       const points = EVENT_POINTS[eventType as keyof typeof EVENT_POINTS] ?? 0
+      const ctx = contextRef?.current
+      const enrichedMeta: Record<string, unknown> = { ...meta }
+      if (ctx) {
+        if (typeof ctx.index === 'number') enrichedMeta.question_index = ctx.index
+        if (ctx.questionId) enrichedMeta.question_id = ctx.questionId
+      }
       if (eventType in countsRef.current) {
         countsRef.current = { ...countsRef.current, [eventType]: countsRef.current[eventType as keyof RiskCounts] + 1 }
         if (eventType === 'idle') {
@@ -159,7 +167,7 @@ export function useProctoring(studentExamId: string | null, { enabled, onViolati
       setRisk((prev) => prev + points)
       setLastEvent(eventType)
 
-      queueRef.current.push({ event_type: eventType, meta })
+      queueRef.current.push({ event_type: eventType, meta: enrichedMeta })
       persistQueue()
       void flush()
 
@@ -241,7 +249,6 @@ export function useProctoring(studentExamId: string | null, { enabled, onViolati
       const isFullscreenKey = key === 'f11'
       const isPrintScreenKey = key === 'printscreen' || e.code === 'PrintScreen'
       const isInsertKey = key === 'insert' && !e.ctrlKey && !e.shiftKey && !e.altKey
-      const isSelectAll = e.ctrlKey && !e.shiftKey && !e.altKey && key === 'a'
       const isTabSwitch = e.ctrlKey && key === 'tab'
       const isJumpKey = !inField && (key === 'home' || key === 'end')
 
@@ -272,9 +279,6 @@ export function useProctoring(studentExamId: string | null, { enabled, onViolati
       } else if (isNewTab) {
         e.preventDefault()
         record('new_tab', { keys: `Ctrl+${key === 'w' ? 'W' : key.toUpperCase()}` })
-      } else if (isSelectAll) {
-        e.preventDefault()
-        record('warning', { keys: 'Ctrl+A', blocked: true })
       } else if (isTabSwitch) {
         e.preventDefault()
         record('tab_switch', { keys: 'Ctrl+Tab', blocked: true })
@@ -332,6 +336,33 @@ export function useProctoring(studentExamId: string | null, { enabled, onViolati
     }
   }, [enabled, record])
 
+  // How long the student stays away from fullscreen. The exit event is sent at
+  // once so it is never lost; when the student gets back, the measured time is
+  // attached to that same event.
+  const exitAtRef = useRef<string | null>(null)
+
+  const recordReturnToFullscreen = useCallback(
+    (exitAt: string) => {
+      if (!studentExamId) return
+      const seconds = Math.max(0, Math.round((Date.now() - new Date(exitAt).getTime()) / 1000))
+      // Still waiting in the offline queue: attach the time there so it goes
+      // out together with the event.
+      const queued = queueRef.current.find(
+        (event) =>
+          event.event_type === 'fullscreen_exit' &&
+          (event.meta as { at?: string } | undefined)?.at === exitAt,
+      )
+      if (queued) {
+        queued.meta = { ...queued.meta, returned_after_seconds: seconds }
+        persistQueue()
+        return
+      }
+      // Already saved: update the stored event.
+      void studentApi.fullscreenReturn(studentExamId, exitAt, seconds).catch(() => {})
+    },
+    [studentExamId, persistQueue],
+  )
+
   // Fullscreen exit (standard + legacy WebKit for older iPadOS).
   useEffect(() => {
     if (!enabled) return
@@ -340,7 +371,13 @@ export function useProctoring(studentExamId: string | null, { enabled, onViolati
     const onFullscreenChange = () => {
       const fullscreen = isCurrentlyFullscreen()
       if (fullscreenRef.current && !fullscreen) {
-        record('fullscreen_exit', { at: new Date().toISOString() })
+        const at = new Date().toISOString()
+        exitAtRef.current = at
+        record('fullscreen_exit', { at })
+      } else if (!fullscreenRef.current && fullscreen && exitAtRef.current) {
+        const at = exitAtRef.current
+        exitAtRef.current = null
+        recordReturnToFullscreen(at)
       }
       fullscreenRef.current = fullscreen
       setIsFullscreen(fullscreen)
@@ -350,8 +387,9 @@ export function useProctoring(studentExamId: string | null, { enabled, onViolati
     return () => {
       document.removeEventListener('fullscreenchange', onFullscreenChange)
       document.removeEventListener('webkitfullscreenchange', onFullscreenChange as EventListener)
+      exitAtRef.current = null
     }
-  }, [enabled, record])
+  }, [enabled, record, recordReturnToFullscreen])
 
   const requestFullscreen = useCallback(() => {
     if (isCurrentlyFullscreen()) return

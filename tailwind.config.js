@@ -98,6 +98,17 @@ const config = {
           from: { opacity: '0', transform: 'translateY(6px)' },
           to: { opacity: '1', transform: 'translateY(0)' },
         },
+        // Vertical colour sweep for a test case verdict.
+        'sweep-down': {
+          from: { transform: 'scaleY(0)' },
+          to: { transform: 'scaleY(1)' },
+        },
+        // Spinner turning into a pass/fail icon.
+        'pop-in': {
+          '0%': { opacity: '0', transform: 'scale(0.5)' },
+          '60%': { opacity: '1', transform: 'scale(1.1)' },
+          '100%': { opacity: '1', transform: 'scale(1)' },
+        },
         progress: {
           '0%': { transform: 'translateX(-100%)' },
           '100%': { transform: 'translateX(400%)' },
@@ -112,6 +123,8 @@ const config = {
         'test-pass': 'test-pass 0.35s ease-out',
         'test-fail': 'test-fail 0.4s ease-in-out',
         'slide-in': 'slide-in 0.25s ease-out',
+        'sweep-down': 'sweep-down 700ms ease-in-out both',
+        'pop-in': 'pop-in 300ms ease-in-out both',
         progress: 'progress 1.1s ease-in-out infinite',
       },
       fontFamily: {

@@ -16,7 +16,7 @@ import {
 } from 'lucide-react'
 import { getSupabase } from '@/lib/supabase'
 import { teacherApi } from '@/api/supabase-api'
-import { riskLevel, EVENT_LABELS } from '@/lib/risk'
+import { riskLevel, EVENT_LABELS, fullscreenAwayLabel } from '@/lib/risk'
 import { cn, formatClock, formatDateTime } from '@/lib/utils'
 import { PageHeader } from '@/components/common/page-header'
 import { PageLoader } from '@/components/common/page-loader'
@@ -118,7 +118,7 @@ export function TeacherMonitorPage() {
     queryFn: async () => {
       const { data, error } = await getSupabase()
         .from('activity_logs')
-        .select('id, exam_id, event_type, risk_points, created_at, student:users(full_name, student_id)')
+        .select('id, exam_id, event_type, risk_points, created_at, meta, student:users(full_name, student_id)')
         .eq('exam_id', examId!)
         .order('created_at', { ascending: false })
         .limit(30)
@@ -433,6 +433,12 @@ export function TeacherMonitorPage() {
                       <p className="break-words text-xs">
                         <span className="font-medium">{log.student?.full_name ?? 'Student'}</span>
                         <span className="text-muted-foreground"> · {EVENT_LABELS[log.event_type as keyof typeof EVENT_LABELS] ?? log.event_type}</span>
+                        {log.meta?.question_index != null ? (
+                          <span className="text-muted-foreground"> · Q{Number(log.meta.question_index) + 1}</span>
+                        ) : null}
+                        {fullscreenAwayLabel(log.meta) ? (
+                          <span className="text-muted-foreground"> · {fullscreenAwayLabel(log.meta)}</span>
+                        ) : null}
                       </p>
                       <p className="text-[11px] text-muted-foreground">{formatDateTime(log.created_at)}</p>
                     </div>

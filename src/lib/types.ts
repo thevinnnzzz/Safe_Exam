@@ -73,6 +73,7 @@ export interface Question {
   explanation: string | null
   created_at: string
   question_type: QuestionType
+  title?: string | null
   model_answer: string | null
   rubric: string | null
   min_words: number
@@ -228,6 +229,15 @@ export interface AuthResponse {
   user: UserProfile
 }
 
+/** A programming test case as the student sees it.
+ * The expected output of a hidden test is never sent to the browser.
+ */
+export interface ProgrammingTestCase {
+  stdin: string
+  expected_output: string | null
+  is_sample: boolean
+}
+
 export interface ExamQuestionPublic {
   exam_id: string
   question_id: string
@@ -238,12 +248,15 @@ export interface ExamQuestionPublic {
   category: string | null
   explanation: string | null
   question_type: QuestionType
+  title?: string | null
   rubric: string | null
   min_words: number
   max_words: number | null
   programming_language?: string | null
   starter_code?: string | null
   sample_tests?: { stdin: string; expected_output: string }[]
+  /** Every test case; hidden ones carry no expected output. */
+  test_cases?: ProgrammingTestCase[]
   choices: PublicChoice[]
 }
 
@@ -251,6 +264,10 @@ export interface ExamQuestionPublic {
 export interface CodeRunTestResult {
   hidden: boolean
   verdict: string
+  /** Runner status line, when it sends one. */
+  status?: string | null
+  /** Execution duration reported by the runner, when available. */
+  time?: string | null
   output: string | null
   error: string | null
   expected_output: string | null
@@ -258,7 +275,7 @@ export interface CodeRunTestResult {
 }
 
 export interface CodeRunResult {
-  mode: 'sample' | 'grade'
+  mode: 'run' | 'sample' | 'grade'
   language: string
   verdict: string
   passed: number

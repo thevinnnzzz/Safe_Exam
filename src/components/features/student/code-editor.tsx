@@ -112,17 +112,18 @@ const LANGS: Record<string, LangConfig> = {
   },
 }
 
+// Colors come from the theme variables set by ProgrammingWorkspace.
 const TOKEN_COLORS: Record<TokenType, string> = {
-  plain: '#d4d4d4',
-  keyword: '#c586c0',
-  type: '#4ec9b0',
-  function: '#dcdcaa',
-  variable: '#9cdcfe',
-  string: '#ce9178',
-  number: '#b5cea8',
-  comment: '#6a9955',
-  operator: '#d4d4d4',
-  bracket: '#d4d4d4',
+  plain: 'var(--tok-plain)',
+  keyword: 'var(--tok-keyword)',
+  type: 'var(--tok-type)',
+  function: 'var(--tok-function)',
+  variable: 'var(--tok-variable)',
+  string: 'var(--tok-string)',
+  number: 'var(--tok-number)',
+  comment: 'var(--tok-comment)',
+  operator: 'var(--tok-operator)',
+  bracket: 'var(--tok-bracket)',
 }
 
 const WORD_START = /[A-Za-z_$]/
@@ -403,26 +404,26 @@ export function CodeEditor({
   return (
     <div
       className={cn(
-        'overflow-hidden border border-[#2b2b2b] bg-[#1e1e1e]',
+        'overflow-hidden border border-[var(--ed-border)] bg-[var(--ed-editor)]',
         fillHeight ? 'flex h-full min-h-0 flex-col rounded-none border-0' : 'rounded-lg shadow-sm',
       )}
     >
-      <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[#2b2b2b] bg-[#252526] px-3 py-2">
+      <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[var(--ed-border)] bg-[var(--ed-surface)] px-3 py-2">
         <div className="flex min-w-0 items-center gap-2">
-          <Code2 className="h-3.5 w-3.5 shrink-0 text-[#75beff]" />
-          <span className="truncate text-xs font-medium text-[#cccccc]">{cfg.label}</span>
-          <span className="rounded border border-[#3c3c3c] bg-[#1e1e1e] px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-[#9d9d9d]">
+          <Code2 className="h-3.5 w-3.5 shrink-0 text-[var(--ed-accent)]" />
+          <span className="truncate text-xs font-medium text-[var(--ed-text-2)]">{cfg.label}</span>
+          <span className="rounded border border-[var(--ed-border-soft)] bg-[var(--ed-editor)] px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-[var(--ed-muted)]">
             Editor
           </span>
         </div>
-        <span className="shrink-0 font-mono text-[11px] tabular-nums text-[#858585]">
+        <span className="shrink-0 font-mono text-[11px] tabular-nums text-[var(--ed-subtle)]">
           Ln {position.line}, Col {position.column}
         </span>
       </div>
 
       <div className={cn('relative flex', fillHeight ? 'min-h-0 flex-1' : 'h-[320px] sm:h-[380px]')}>
         <div
-          className="shrink-0 select-none overflow-hidden border-r border-[#2b2b2b] bg-[#1e1e1e] py-3 text-right font-mono text-[13px] leading-[22px] tabular-nums text-[#858585]"
+          className="shrink-0 select-none overflow-hidden border-r border-[var(--ed-border)] bg-[var(--ed-editor)] py-3 text-right font-mono text-[13px] leading-[22px] tabular-nums text-[var(--ed-ln)]"
           style={{ width: gutterWidth }}
           aria-hidden
         >
@@ -433,7 +434,10 @@ export function CodeEditor({
                 <div
                   key={index}
                   className="pr-3"
-                  style={{ height: LINE_HEIGHT, color: active ? '#c6c6c6' : '#858585' }}
+                  style={{
+                    height: LINE_HEIGHT,
+                    color: active ? 'var(--ed-ln-active)' : 'var(--ed-ln)',
+                  }}
                 >
                   {index + 1}
                 </div>
@@ -449,7 +453,7 @@ export function CodeEditor({
               style={{ transform: `translate(${-scroll.left}px, ${-scroll.top}px)`, tabSize: cfg.indent }}
             >
               <div
-                className="absolute left-0 bg-white/[0.045]"
+                className="absolute left-0 bg-[var(--ed-active-line)]"
                 style={{ top: PAD + (position.line - 1) * LINE_HEIGHT, height: LINE_HEIGHT, width: 4000 }}
               />
               {lines.map((segments, lineIndex) => (
@@ -488,13 +492,13 @@ export function CodeEditor({
             wrap="off"
             aria-label={`Code editor, ${cfg.label}`}
             placeholder="Write your program here…"
-            className="absolute inset-0 h-full w-full resize-none whitespace-pre bg-transparent p-3 font-mono text-[13px] leading-[22px] text-transparent caret-[#e6e6e6] outline-none selection:bg-[#264f78] placeholder:text-[#6b6b6b]"
+            className="absolute inset-0 h-full w-full resize-none whitespace-pre bg-transparent p-3 font-mono text-[13px] leading-[22px] text-transparent caret-[var(--ed-caret)] outline-none selection:bg-[var(--ed-selection)] placeholder:text-[var(--ed-subtle)]"
             style={{ tabSize: cfg.indent }}
           />
         </div>
       </div>
 
-      <div className="flex shrink-0 items-center justify-between gap-3 bg-[#007acc] px-3 py-1 text-[11px] text-white/90">
+      <div className="flex shrink-0 items-center justify-between gap-3 bg-[var(--ed-status)] px-3 py-1 text-[11px] text-[var(--ed-status-text)]">
         <span className="font-medium">{cfg.label}</span>
         <span className="flex items-center gap-3">
           <span>Spaces: {cfg.indent}</span>
@@ -536,8 +540,8 @@ function HighlightedSegment({
         part.matched ? (
           <span
             key={index}
-            className="rounded-[2px] bg-white/10 ring-1 ring-inset ring-white/40"
-            style={{ color: '#ffd700' }}
+            className="rounded-[2px] bg-[var(--ed-bracket-bg)] ring-1 ring-inset ring-[var(--ed-bracket-ring)]"
+            style={{ color: 'var(--ed-bracket-text)' }}
           >
             {part.text}
           </span>

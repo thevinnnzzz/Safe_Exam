@@ -109,9 +109,14 @@ export function StudentExamPage() {
   const [rubricOpen, setRubricOpen] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [violation, setViolation] = useState<{ eventType: string; points: number; total: number; level: RiskLevel } | null>(null)
+  // Test case checking (explicit button) and Run Code output are separate.
   const [codeRunning, setCodeRunning] = useState<string | null>(null)
   const [codeResult, setCodeResult] = useState<Record<string, CodeRunResult | null>>({})
   const [codeError, setCodeError] = useState<string | null>(null)
+  const [runRunning, setRunRunning] = useState<string | null>(null)
+  const [runResult, setRunResult] = useState<Record<string, CodeRunResult | null>>({})
+  const [runError, setRunError] = useState<string | null>(null)
+  const [stdinMap, setStdinMap] = useState<Record<string, string>>({})
 
   const answersRef = useRef(answers)
   const currentIndexRef = useRef(0)
@@ -124,9 +129,11 @@ export function StudentExamPage() {
   const essayTimerRef = useRef<number | null>(null)
   const autoResumedRef = useRef(false)
   const proctorRef = useRef<ReturnType<typeof useProctoring> | null>(null)
+  const questionContextRef = useRef<{ index: number; questionId?: string }>({ index: 0 })
 
   const proctor = useProctoring(se?.id ?? null, {
     enabled: phase === 'taking' || phase === 'locked',
+    contextRef: questionContextRef,
     onViolation: (eventType) => {
       if (violationEvents.has(eventType)) {
         toast.warning(`${EVENT_LABELS[eventType as keyof typeof EVENT_LABELS] ?? eventType} detected`, {
@@ -211,6 +218,13 @@ export function StudentExamPage() {
         storedFlagged = JSON.parse(localStorage.getItem(`safe_exam.flagged.${attempt.id}`) ?? '[]')
       } catch {
         storedFlagged = []
+      }
+
+      try {
+        const storedStdin = JSON.parse(localStorage.getItem(`safe_exam.stdin.${attempt.id}`) ?? '{}')
+        if (storedStdin && typeof storedStdin === 'object') setStdinMap(storedStdin as Record<string, string>)
+      } catch {
+        setStdinMap({})
       }
 
       startMsRef.current = new Date(attempt.started_at ?? new Date()).getTime()
@@ -349,17 +363,21 @@ export function StudentExamPage() {
     if (!exam || !se) return
 
     const endMs = startMsRef.current + exam.duration_minutes * 60 * 1000
+    // Declared before the first tick so the callback can clear it safely.
+    let interval: number | null = null
     const tick = () => {
       const rem = Math.max(0, Math.ceil((endMs - Date.now()) / 1000))
       setRemainingSeconds(rem)
       if (rem <= 0) {
-        window.clearInterval(interval)
+        if (interval !== null) window.clearInterval(interval)
         handleTimeUp()
       }
     }
+    interval = window.setInterval(tick, 1000)
     tick()
-    const interval = window.setInterval(tick, 1000)
-    return () => window.clearInterval(interval)
+    return () => {
+      if (interval !== null) window.clearInterval(interval)
+    }
   }, [phase, exam, se, handleTimeUp])
 
   // Periodic progress + heartbeat.
@@ -414,6 +432,12 @@ export function StudentExamPage() {
   }, [])
 
   const currentQuestion = questions[currentIndex]
+
+  // Keep the proctoring hook aware of the question the student is on, so each
+  // violation can record which question number it happened on.
+  useEffect(() => {
+    questionContextRef.current = { index: currentIndex, questionId: currentQuestion?.question_id }
+  }, [currentIndex, currentQuestion])
   const isEssay = (qid: string) => questions.find((q) => q.question_id === qid)?.question_type === 'essay'
   const isProgramming = currentQuestion?.question_type === 'programming'
   const answeredIds = new Set(
@@ -445,6 +469,9 @@ export function StudentExamPage() {
     currentIndexRef.current = index
     setCurrentIndex(index)
     setRubricOpen(false)
+    // Runner errors belong to the question the student just left.
+    setCodeError(null)
+    setRunError(null)
     scheduleProgressSave()
   }
 
@@ -479,8 +506,45 @@ export function StudentExamPage() {
     scheduleProgressSave()
   }
 
-  const runSamples = async () => {
+  const currentStdin = currentQuestion ? (stdinMap[currentQuestion.question_id] ?? '') : ''
+
+  const updateStdin = (text: string) => {
     if (!se || !currentQuestion) return
+    const qid = currentQuestion.question_id
+    const next = { ...stdinMap, [qid]: text }
+    setStdinMap(next)
+    try {
+      localStorage.setItem(`safe_exam.stdin.${se.id}`, JSON.stringify(next))
+    } catch {
+      // Keeping the input between reloads is optional.
+    }
+  }
+
+  /** Run Code: executes the current code once with the custom input. */
+  const runCodeNow = async () => {
+    if (!se || !currentQuestion || runRunning) return
+    const qid = currentQuestion.question_id
+    const code = answersRef.current[qid] ?? currentQuestion.starter_code ?? ''
+    if (!code.trim()) {
+      toast.error('Write some code first.')
+      return
+    }
+    setRunRunning(qid)
+    setRunError(null)
+    setRunResult((prev) => ({ ...prev, [qid]: null }))
+    try {
+      const res = await studentApi.runCode(se.id, qid, code, 'run', currentStdin)
+      setRunResult((prev) => ({ ...prev, [qid]: res }))
+    } catch (err) {
+      setRunError(err instanceof Error ? err.message : 'Could not run the code.')
+    } finally {
+      setRunRunning(null)
+    }
+  }
+
+  /** Check Test Cases: runs every test case; hidden ones report only pass/fail. */
+  const checkTestCases = async () => {
+    if (!se || !currentQuestion || codeRunning) return
     const qid = currentQuestion.question_id
     const code = answersRef.current[qid] ?? currentQuestion.starter_code ?? ''
     if (!code.trim()) {
@@ -494,10 +558,17 @@ export function StudentExamPage() {
       const res = await studentApi.runCode(se.id, qid, code, 'sample')
       setCodeResult((prev) => ({ ...prev, [qid]: res }))
     } catch (err) {
-      setCodeError(err instanceof Error ? err.message : 'Could not run the code.')
+      setCodeError(err instanceof Error ? err.message : 'Could not check the test cases.')
     } finally {
       setCodeRunning(null)
     }
+  }
+
+  const clearRunOutput = () => {
+    if (!currentQuestion) return
+    const qid = currentQuestion.question_id
+    setRunResult((prev) => ({ ...prev, [qid]: null }))
+    setRunError(null)
   }
 
   const toggleFlag = () => {
@@ -745,10 +816,17 @@ export function StudentExamPage() {
           language={currentQuestion.programming_language ?? 'python'}
           value={answers[currentQuestion.question_id] ?? currentQuestion.starter_code ?? ''}
           onChange={handleEssayChange}
-          result={codeResult[currentQuestion.question_id] ?? null}
-          running={codeRunning === currentQuestion.question_id}
-          onRun={runSamples}
-          error={codeError}
+          testResult={codeResult[currentQuestion.question_id] ?? null}
+          checking={codeRunning === currentQuestion.question_id}
+          onCheckTests={checkTestCases}
+          testError={codeError}
+          runResult={runResult[currentQuestion.question_id] ?? null}
+          runRunning={runRunning === currentQuestion.question_id}
+          onRun={runCodeNow}
+          runError={runError}
+          stdin={currentStdin}
+          onStdinChange={updateStdin}
+          onClearOutput={clearRunOutput}
         />
       ) : (
       <div className="grid gap-4 lg:grid-cols-[1fr_280px]">

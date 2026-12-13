@@ -18,7 +18,7 @@ import {
 import { getSupabase } from '@/lib/supabase'
 import { teacherApi } from '@/api/supabase-api'
 import { countWords } from '@/lib/types'
-import { EVENT_LABELS } from '@/lib/risk'
+import { EVENT_LABELS, computeRisk, fullscreenAwayLabel, riskCountItems, riskIncidentTotal } from '@/lib/risk'
 import { formatClock, formatDateTime } from '@/lib/utils'
 import { PageHeader } from '@/components/common/page-header'
 import { PageLoader } from '@/components/common/page-loader'
@@ -145,21 +145,11 @@ export function TeacherResultDetailPage() {
       ((a.question_type ?? 'multiple_choice') === 'essay' || a.question_type === 'programming') &&
       a.points_earned === null,
   )
-  const incidents = risk
-    ? risk.tab_switches + risk.fullscreen_exits + risk.copy_attempts + risk.paste_attempts + risk.cut_attempts + risk.devtools_attempts + risk.idle_events
-    : 0
-  const riskSummary: { label: string; value: string | number }[] = risk
-    ? [
-        { label: 'Tab switches', value: risk.tab_switches },
-        { label: 'Fullscreen exits', value: risk.fullscreen_exits },
-        { label: 'Copy attempts', value: risk.copy_attempts },
-        { label: 'Paste attempts', value: risk.paste_attempts },
-        { label: 'Cut attempts', value: risk.cut_attempts },
-        { label: 'DevTools attempts', value: risk.devtools_attempts },
-        { label: 'Idle events', value: risk.idle_events },
-        { label: 'Idle time', value: `${Math.round(risk.idle_seconds / 60)} min` },
-      ]
-    : []
+  // Build the breakdown from the recorded events so every check is listed
+  // (window blur, right-click, selection, zoom and so on).
+  const breakdown = computeRisk(activity)
+  const incidents = riskIncidentTotal(breakdown, risk)
+  const riskSummary = riskCountItems(breakdown, risk)
 
   return (
     <div className="mx-auto max-w-5xl space-y-6">
@@ -372,7 +362,11 @@ export function TeacherResultDetailPage() {
                       {log.risk_points > 0 ? <ShieldAlert className="h-3.5 w-3.5 text-rose-500" /> : <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />}
                     </div>
                     <div className="min-w-0 flex-1">
-                      <p className="text-xs font-medium">{EVENT_LABELS[log.event_type as keyof typeof EVENT_LABELS] ?? log.event_type}</p>
+                      <p className="text-xs font-medium">
+                        {EVENT_LABELS[log.event_type as keyof typeof EVENT_LABELS] ?? log.event_type}
+                        {log.meta?.question_index != null ? ` · Q${Number(log.meta.question_index) + 1}` : ''}
+                        {fullscreenAwayLabel(log.meta) ? ` · ${fullscreenAwayLabel(log.meta)}` : ''}
+                      </p>
                       <p className="text-[11px] text-muted-foreground">{formatDateTime(log.created_at)}</p>
                     </div>
                     {log.risk_points > 0 ? <span className="text-xs font-semibold text-rose-500">+{log.risk_points}</span> : null}

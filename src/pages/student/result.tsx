@@ -817,12 +817,18 @@ function AnswerCard({
   const correctChoices = answer.choices.filter((choice) => choice.is_correct === true)
 
   return (
-    <div className="overflow-hidden rounded-xl border bg-card shadow-sm transition hover:shadow-md">
+    <div
+      className={`overflow-hidden rounded-xl border-2 bg-card transition ${
+        isOpen
+          ? 'border-blue-500 shadow-lg ring-4 ring-blue-500/10 dark:border-blue-400'
+          : 'border-border shadow-sm hover:shadow-md'
+      }`}
+    >
       <button
         type="button"
         onClick={onToggle}
         aria-expanded={isOpen}
-        className="flex w-full items-center gap-3 p-3 text-left sm:gap-4 sm:p-4"
+        className={`flex w-full items-center gap-3 p-3 text-left sm:gap-4 sm:p-4 ${isOpen ? 'bg-blue-50/60 dark:bg-blue-500/10' : ''}`}
       >
         <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-muted text-lg font-bold">
           {String(index + 1).padStart(2, '0')}
